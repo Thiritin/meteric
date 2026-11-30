@@ -94,6 +94,41 @@ final class ItemManager
     }
 
     /**
+     * Change a booked addon's quantity. The difference between the two period
+     * totals is prorated over what is left of the cycle: a charge going up, a
+     * credit going down. A relative addon ignores its quantity, so only the
+     * row changes.
+     */
+    public function setAddonQuantity(Addon $addon, float $qty, ?CarbonImmutable $at = null): Addon
+    {
+        $at ??= $this->clock->now();
+
+        if ($addon->state !== ItemState::Active) {
+            throw new \InvalidArgumentException("Addon {$addon->id} is not active.");
+        }
+
+        return DB::transaction(function () use ($addon, $qty, $at): Addon {
+            $item = $addon->item;
+            $price = $addon->price;
+
+            if (! $price->isRelative()) {
+                $delta = $price->amountForQuantity($qty)->minus($price->amountForQuantity((float) $addon->quantity));
+
+                if (! $delta->isZero()) {
+                    $prorated = $this->prorate($item, $delta->abs(), $at);
+                    $up = $delta->isPositive();
+                    $this->charge($item, 'addon', $addon->id, $up ? LineKind::Addon : LineKind::Credit,
+                        $up ? $prorated : $prorated->negated(), $price->product->name ?? 'Addon');
+                }
+            }
+
+            $addon->forceFill(['quantity' => $qty])->save();
+
+            return $addon->refresh();
+        });
+    }
+
+    /**
      * Set a configurable option (e.g. gameserver slots). Prorates the price delta
      * for the current cycle; the option then recurs every renewal via the accruer.
      * Quantity options honour optional min/max bounds. A one-time setup fee on the

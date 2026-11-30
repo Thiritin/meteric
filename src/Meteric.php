@@ -532,6 +532,12 @@ final class Meteric
         app(ItemManager::class)->removeAddon($addon, $at);
     }
 
+    /** Change a booked addon's quantity, prorating the difference. */
+    public function setAddonQuantity(Addon $addon, float $qty, ?CarbonImmutable $at = null): Addon
+    {
+        return app(ItemManager::class)->setAddonQuantity($addon, $qty, $at);
+    }
+
     /** Set a configurable option (e.g. slots) on an item, prorating the delta. */
     public function setOption(SubscriptionItem $item, string $key, string $value, string $type, ?Price $price = null, float $qty = 1, ?CarbonImmutable $at = null, ?float $min = null, ?float $max = null, ?string $label = null): ItemOption
     {

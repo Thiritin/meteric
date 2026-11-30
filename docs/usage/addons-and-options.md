@@ -35,6 +35,24 @@ Meteric::addAddon($item, $backupGold, group: 'backup');
 This is how you model "pick one" upsells where the customer can change their
 choice mid-cycle and the math stays clean.
 
+### Changing an addon's quantity
+
+`setAddonQuantity()` changes how much of a booked addon the item carries, a
+volume grown from 100 to 160 GB, an IP block from 4 to 8 addresses. The addon
+keeps its id, so anything tied to it stays tied.
+
+```php
+$addon = Meteric::addAddon($item, $perGbPrice, qty: 100);
+$addon = Meteric::setAddonQuantity($addon, 160); // charges 60 GB for the rest of the period
+```
+
+The difference between the two period totals
+(`amountForQuantity(new) - amountForQuantity(old)`) is prorated over what is left of
+the period, so tiers, allowances and caps are honoured. Growing books a charge of kind
+`addon`, shrinking a `credit`. Later renewals bill the new quantity. A relative addon
+ignores its quantity, so only the row changes and nothing is charged. An addon that is
+no longer active throws `InvalidArgumentException`.
+
 ### Relative pricing
 
 A relative addon charges a percentage of the owning item's base price. Give it a
