@@ -57,6 +57,19 @@ it('takes the term from the product and overrides it on the price', function () 
         ->and($yearly->minimumTermEnd(CarbonImmutable::parse('2026-06-01Z'))->toDateString())->toBe('2027-06-01');
 });
 
+it('ends a term on a boundary the ladder actually reaches', function () {
+    $monthly = minTermPrice(minTermProduct(12));
+
+    // A monthly ladder from the 30th clamps at February and keeps the 28th, so
+    // the twelfth boundary is the 28th. A term that ended on the 30th would sit
+    // two days past it and could only be cancelled to a thirteenth period.
+    expect($monthly->minimumTermEnd(CarbonImmutable::parse('2026-11-30Z'))->toDateString())->toBe('2027-11-28');
+
+    $quarterly = minTermPrice(minTermProduct(4), interval: 'month', count: 3);
+
+    expect($quarterly->minimumTermEnd(CarbonImmutable::parse('2026-08-31Z'))->toDateString())->toBe('2027-08-28');
+});
+
 it('refuses a negative term on the product config', function () {
     expect(fn () => Product::create([
         'type' => 'vps', 'slug' => 'term-bad-'.uniqid(), 'name' => 'VPS', 'pricing_model' => 'fixed',
