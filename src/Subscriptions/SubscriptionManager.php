@@ -342,6 +342,14 @@ final class SubscriptionManager
             ->first();
     }
 
+    /** Drop a queued change; the item renews on the price it is on. */
+    public function cancelPendingChange(SubscriptionItem $item): SubscriptionItem
+    {
+        $item->forceFill(['pending_change' => null])->save();
+
+        return $item;
+    }
+
     /** Queue the swap for the next renewal boundary; no money moves mid-cycle. */
     private function deferChange(SubscriptionItem $item, Price $newPrice): SubscriptionItem
     {

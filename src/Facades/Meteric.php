@@ -36,6 +36,7 @@ use Meteric\Models\Payment;
  * @method static \Meteric\Models\Discount cancelDiscount(\Meteric\Models\Discount $discount)
  * @method static array renew(\Meteric\Models\Subscription $sub, ?\Carbon\CarbonImmutable $at = null)
  * @method static \Meteric\Models\SubscriptionItem changePlan(\Meteric\Models\SubscriptionItem $item, \Meteric\Models\Price $newPrice, ?\Meteric\Enums\DowngradePolicy $downgrade = null, ?\Meteric\Enums\UpgradePolicy $upgrade = null, ?\Carbon\CarbonImmutable $at = null)
+ * @method static \Meteric\Models\SubscriptionItem cancelPendingChange(\Meteric\Models\SubscriptionItem $item)
  * @method static \Meteric\Models\SubscriptionItem overridePrice(\Meteric\Models\SubscriptionItem $item, int $amountMinor)
  * @method static \Meteric\Models\SubscriptionItem clearPriceOverride(\Meteric\Models\SubscriptionItem $item)
  * @method static list<\Meteric\Models\Charge> repriceAccrual(\Meteric\Models\SubscriptionItem $item)

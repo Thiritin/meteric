@@ -121,6 +121,9 @@ $item->hasPendingChange(); // true while a deferred change is queued
 $item->pending_change;     // ['price_id' => ..., 'apply_at' => ...]
 ```
 
+`Meteric::cancelPendingChange($item)` drops it, and the renewal bills the price the
+item is on. Nothing was charged when the change was queued, so nothing is reversed.
+
 ## Term changes
 
 `changePlan()` prorates inside the period it is in and leaves the term alone. A

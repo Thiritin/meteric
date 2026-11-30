@@ -188,6 +188,24 @@ it('defers an upgrade to the next renewal', function () {
     expect($item->fresh()->price_id)->toBe($large->id);
 });
 
+it('renews on the current price once a deferred change is cancelled', function () {
+    $acc = freshAccount();
+    $small = planPrice(1000, 'small');
+    $large = planPrice(3000, 'large');
+    $sub = subAt($acc, $small, '2026-06-01T00:00:00Z');
+    $item = $sub->items->first();
+    $item->setRelation('subscription', $sub);
+    $item->setRelation('price', $small);
+
+    Meteric::changePlan($item, $large, upgrade: UpgradePolicy::Defer, at: CarbonImmutable::parse('2026-06-16T00:00:00Z'));
+    Meteric::cancelPendingChange($item->fresh());
+
+    expect($item->fresh()->hasPendingChange())->toBeFalse();
+
+    Meteric::renew($sub, CarbonImmutable::parse('2026-07-02T00:00:00Z'));
+    expect($item->fresh()->price_id)->toBe($small->id);
+});
+
 it('credits the unused value on a credit downgrade', function () {
     $acc = freshAccount();
     $large = planPrice(3000, 'large');

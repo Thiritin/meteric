@@ -461,6 +461,12 @@ final class Meteric
         return app(SubscriptionManager::class)->previewTermSwitch($item, $newPrice, $at);
     }
 
+    /** Drop a change `changePlan()` deferred to the renewal. */
+    public function cancelPendingChange(SubscriptionItem $item): SubscriptionItem
+    {
+        return app(SubscriptionManager::class)->cancelPendingChange($item);
+    }
+
     /** Switch an item's plan. Upgrade → prorated charge now; downgrade → defer or discard. */
     public function changePlan(SubscriptionItem $item, Price $newPrice, ?DowngradePolicy $downgrade = null, ?UpgradePolicy $upgrade = null, ?CarbonImmutable $at = null): SubscriptionItem
     {
