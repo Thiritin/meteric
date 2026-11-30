@@ -119,3 +119,15 @@ it('is idempotent — re-accruing the same window bills nothing extra', function
 
     expect(Charge::where('subscription_id', $sub->id)->count())->toBe(1);
 });
+
+it('raises no charge when a free price renews', function () {
+    $sub = Meteric::subscribe()->account(account())
+        ->at(CarbonImmutable::parse('2026-06-01T00:00:00Z'))
+        ->add(vpsPrice(0), 1)
+        ->create();
+
+    $created = Meteric::renew($sub, CarbonImmutable::parse('2026-08-02T00:00:00Z'));
+
+    expect($created)->toBe([])
+        ->and(Charge::where('subscription_id', $sub->id)->count())->toBe(0);
+});

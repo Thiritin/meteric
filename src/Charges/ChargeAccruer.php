@@ -59,7 +59,9 @@ final class ChargeAccruer
 
                 $amount = $pp->prorated ? $this->prorate($pp, $price, $full) : $full;
 
-                $period = [Charge::pendingForItem($item, [
+                // A free price raises no base line, as an order does not, so a
+                // renewal of nothing writes no zero invoice. Extras still bill.
+                $period = $amount->isZero() ? [] : [Charge::pendingForItem($item, [
                     'kind' => $pp->kind,
                     'description' => $pp->period->label(),    // the service period, on its own line
                     'quantity' => $item->quantity,
