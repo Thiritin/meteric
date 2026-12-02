@@ -417,6 +417,12 @@ policy forfeits too. `DowngradePolicy::Discard` makes the change at once and
 books no credit, so the unused value of the higher amount is forfeited. Increases
 are charged the same under either policy.
 
+A group swap under `Discard` is settled as one difference, as an option change
+is. Swapping up charges the new member only what it costs above the one it
+replaces for the rest of the cycle. Swapping down charges nothing until the
+renewal bills the cheaper member. Under `Credit` the replaced member is credited
+and the new one charged in full.
+
 ```php
 use Meteric\Enums\DowngradePolicy;
 

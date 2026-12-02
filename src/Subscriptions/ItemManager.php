@@ -39,16 +39,28 @@ final class ItemManager
         private Prorator $prorator,
     ) {}
 
-    /** Book an addon. If it belongs to a group, the active one in that group is swapped out under $downgrade. */
+    /**
+     * Book an addon. If it belongs to a group, the active one in that group is
+     * swapped out under $downgrade. Under Discard the swap is settled as one
+     * difference, as an option change is: the new member is charged only what
+     * it costs above the one it replaces for the rest of the cycle, and a
+     * cheaper member costs nothing until the renewal.
+     */
     public function addAddon(SubscriptionItem $item, Price $price, ?string $group = null, float $qty = 1, ?CarbonImmutable $at = null, ?DowngradePolicy $downgrade = null): Addon
     {
         $at ??= $this->clock->now();
         $this->guardRelative($item, $price);
-        $this->credits($downgrade);
+        $credits = $this->credits($downgrade);
 
-        return DB::transaction(function () use ($item, $price, $group, $qty, $at, $downgrade): Addon {
+        return DB::transaction(function () use ($item, $price, $group, $qty, $at, $downgrade, $credits): Addon {
+            $replaced = null;
+
             if ($group !== null) {
                 foreach ($item->addons()->where('group_key', $group)->where('state', ItemState::Active->value)->get() as $old) {
+                    if (! $credits) {
+                        $value = $this->prorate($item, $this->addonFull($item, $old->price, (float) $old->quantity), $at);
+                        $replaced = $replaced === null ? $value : $replaced->plus($value);
+                    }
                     $this->removeAddon($old, $at, $downgrade);
                 }
             }
@@ -62,9 +74,14 @@ final class ItemManager
                 'state' => ItemState::Active,
             ]);
 
-            $full = $price->isRelative() ? $price->amountOfBase($item->periodAmount()) : $price->amountForQuantity($qty);
             $desc = $price->isRelative() ? $price->percentLabel().'% of '.($item->product->name ?? 'plan') : ($price->product->name ?? 'Addon');
-            $this->charge($item, 'addon', $addon->id, LineKind::Addon, $this->prorate($item, $full, $at), $desc);
+            $owed = $this->prorate($item, $this->addonFull($item, $price, $qty), $at);
+
+            if ($replaced === null) {
+                $this->charge($item, 'addon', $addon->id, LineKind::Addon, $owed, $desc);
+            } elseif ($owed->isGreaterThan($replaced)) {
+                $this->charge($item, 'addon', $addon->id, LineKind::Addon, $owed->minus($replaced), $desc);
+            }
 
             // One-time setup fee, charged once when the addon is booked.
             if ($price->hasSetupFee()) {
@@ -73,6 +90,12 @@ final class ItemManager
 
             return $addon;
         });
+    }
+
+    /** An addon's value for one full period: a share of the base when relative. */
+    private function addonFull(SubscriptionItem $item, Price $price, float $qty): Money
+    {
+        return $price->isRelative() ? $price->amountOfBase($item->periodAmount()) : $price->amountForQuantity($qty);
     }
 
     /** A relative addon needs a recurring base in the same currency to take a percentage of. */
@@ -95,7 +118,7 @@ final class ItemManager
         $at ??= $this->clock->now();
         $item = $addon->item;
         $price = $addon->price;
-        $full = $price->isRelative() ? $price->amountOfBase($item->periodAmount()) : $price->amountForQuantity((float) $addon->quantity);
+        $full = $this->addonFull($item, $price, (float) $addon->quantity);
 
         if ($this->credits($downgrade)) {
             $this->charge($item, 'addon', $addon->id, LineKind::Credit,

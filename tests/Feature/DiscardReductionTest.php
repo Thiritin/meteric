@@ -69,10 +69,25 @@ it('swaps a group addon without crediting the old one under Discard', function (
     $item = drItem();
     Meteric::addAddon($item, drPrice(2000), group: 'tier', at: drAt());
 
+    $before = (int) Charge::sum('amount_minor');
+
     Meteric::addAddon($item, drPrice(1000), group: 'tier', at: drAt(), downgrade: DowngradePolicy::Discard);
 
     expect(drCredits())->toBe(0)
+        ->and((int) Charge::sum('amount_minor'))->toBe($before)
         ->and($item->addons()->where('state', ItemState::Active->value)->count())->toBe(1);
+});
+
+it('charges a group swap up only the difference under Discard', function () {
+    $item = drItem();
+    Meteric::addAddon($item, drPrice(1000), group: 'tier', at: drAt());
+    $before = (int) Charge::sum('amount_minor');
+
+    Meteric::addAddon($item, drPrice(3000), group: 'tier', at: drAt(), downgrade: DowngradePolicy::Discard);
+
+    // Half of June left: half of 3000 - 1000.
+    expect(drCredits())->toBe(0)
+        ->and((int) Charge::sum('amount_minor') - $before)->toBe(1000);
 });
 
 it('shrinks an addon without a credit under Discard but still charges growth', function () {
