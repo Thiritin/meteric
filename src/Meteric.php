@@ -449,10 +449,10 @@ final class Meteric
         return app(SubscriptionManager::class)->previewRebase($item, $newEnd, $at);
     }
 
-    /** Settle the running period and open a new one from $at on the new price's term. */
-    public function switchTerm(SubscriptionItem $item, Price $newPrice, ?CarbonImmutable $at = null): SubscriptionItem
+    /** Settle the running period and open a new one from $at on the new price's term. Discard forfeits the unused credit. */
+    public function switchTerm(SubscriptionItem $item, Price $newPrice, ?CarbonImmutable $at = null, ?DowngradePolicy $downgrade = null): SubscriptionItem
     {
-        return app(SubscriptionManager::class)->switchTerm($item, $newPrice, $at);
+        return app(SubscriptionManager::class)->switchTerm($item, $newPrice, $at, $downgrade);
     }
 
     /** What switchTerm() would write, without writing it. */
@@ -520,40 +520,40 @@ final class Meteric
         return app(SubscriptionManager::class)->markOverdue($at);
     }
 
-    /** Book an addon on an item (prorated). Group members are swapped. */
-    public function addAddon(SubscriptionItem $item, Price $price, ?string $group = null, float $qty = 1, ?CarbonImmutable $at = null): Addon
+    /** Book an addon on an item (prorated). Group members are swapped, credited unless $downgrade is Discard. */
+    public function addAddon(SubscriptionItem $item, Price $price, ?string $group = null, float $qty = 1, ?CarbonImmutable $at = null, ?DowngradePolicy $downgrade = null): Addon
     {
-        return app(ItemManager::class)->addAddon($item, $price, $group, $qty, $at);
+        return app(ItemManager::class)->addAddon($item, $price, $group, $qty, $at, $downgrade);
     }
 
-    /** Remove an addon mid-cycle with a prorated credit. */
-    public function removeAddon(Addon $addon, ?CarbonImmutable $at = null): void
+    /** Remove an addon mid-cycle with a prorated credit, or none under DowngradePolicy::Discard. */
+    public function removeAddon(Addon $addon, ?CarbonImmutable $at = null, ?DowngradePolicy $downgrade = null): void
     {
-        app(ItemManager::class)->removeAddon($addon, $at);
+        app(ItemManager::class)->removeAddon($addon, $at, $downgrade);
     }
 
     /** Change a booked addon's quantity, prorating the difference. */
-    public function setAddonQuantity(Addon $addon, float $qty, ?CarbonImmutable $at = null): Addon
+    public function setAddonQuantity(Addon $addon, float $qty, ?CarbonImmutable $at = null, ?DowngradePolicy $downgrade = null): Addon
     {
-        return app(ItemManager::class)->setAddonQuantity($addon, $qty, $at);
+        return app(ItemManager::class)->setAddonQuantity($addon, $qty, $at, $downgrade);
     }
 
     /** Set a configurable option (e.g. slots) on an item, prorating the delta. */
-    public function setOption(SubscriptionItem $item, string $key, string $value, string $type, ?Price $price = null, float $qty = 1, ?CarbonImmutable $at = null, ?float $min = null, ?float $max = null, ?string $label = null): ItemOption
+    public function setOption(SubscriptionItem $item, string $key, string $value, string $type, ?Price $price = null, float $qty = 1, ?CarbonImmutable $at = null, ?float $min = null, ?float $max = null, ?string $label = null, ?DowngradePolicy $downgrade = null): ItemOption
     {
-        return app(ItemManager::class)->setOption($item, $key, $value, $type, $price, $qty, $at, $min, $max, $label);
+        return app(ItemManager::class)->setOption($item, $key, $value, $type, $price, $qty, $at, $min, $max, $label, $downgrade);
     }
 
     /** Change an item's base quantity, prorating the difference. */
-    public function setQuantity(SubscriptionItem $item, float $qty, ?CarbonImmutable $at = null): SubscriptionItem
+    public function setQuantity(SubscriptionItem $item, float $qty, ?CarbonImmutable $at = null, ?DowngradePolicy $downgrade = null): SubscriptionItem
     {
-        return app(ItemManager::class)->setQuantity($item, $qty, $at);
+        return app(ItemManager::class)->setQuantity($item, $qty, $at, $downgrade);
     }
 
     /** Select a catalog product-option value (resolves its price + bounds). */
-    public function chooseOption(SubscriptionItem $item, ProductOptionValue $value, float $qty = 1, ?CarbonImmutable $at = null): ItemOption
+    public function chooseOption(SubscriptionItem $item, ProductOptionValue $value, float $qty = 1, ?CarbonImmutable $at = null, ?DowngradePolicy $downgrade = null): ItemOption
     {
-        return app(ItemManager::class)->chooseOption($item, $value, $qty, $at);
+        return app(ItemManager::class)->chooseOption($item, $value, $qty, $at, $downgrade);
     }
 
     /** The current billing cycle window for an item (query your usage API for this range). */

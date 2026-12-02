@@ -154,6 +154,16 @@ Three things happen, in this order:
 3. **The new period is accrued whole** on the new term, `[at, at + term)`, with
    its options, addons and discounts.
 
+Pass `downgrade: DowngradePolicy::Discard` to skip step 2. The switch happens
+the same way and the unused part of the closing window is forfeited rather than
+credited. `Credit` is the default; `Defer` and `Refund` throw
+`InvalidArgumentException`, since a term switch that waits is a renewal rather
+than a switch.
+
+```php
+Meteric::switchTerm($item, $yearlyPrice, downgrade: DowngradePolicy::Discard);
+```
+
 Every figure is a pending charge, so nothing is invoiced until you invoice it:
 
 ```php

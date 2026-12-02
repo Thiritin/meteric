@@ -786,20 +786,26 @@ final class SubscriptionManager
      *     from $at on the new term.
      *
      * Every figure is pending, so the caller decides when to invoice. No
-     * document is produced here.
+     * document is produced here. DowngradePolicy::Discard skips step 2 and the
+     * unused value is forfeited; Credit, the default, writes it.
      *
      * @throws TermNotSwitchable
      */
-    public function switchTerm(SubscriptionItem $item, Price $newPrice, ?CarbonImmutable $at = null): SubscriptionItem
+    public function switchTerm(SubscriptionItem $item, Price $newPrice, ?CarbonImmutable $at = null, ?DowngradePolicy $downgrade = null): SubscriptionItem
     {
         $at ??= $this->clock->now();
+        $credit = match ($downgrade ?? DowngradePolicy::Credit) {
+            DowngradePolicy::Credit => true,
+            DowngradePolicy::Discard => false,
+            default => throw new \InvalidArgumentException("A term switch takes Credit or Discard, not {$downgrade->value}."),
+        };
         $preview = $this->previewTermSwitch($item, $newPrice, $at);
         $oldName = $item->price->product->name ?? 'plan';
 
-        return DB::transaction(function () use ($item, $newPrice, $at, $preview, $oldName): SubscriptionItem {
+        return DB::transaction(function () use ($item, $newPrice, $at, $preview, $oldName, $credit): SubscriptionItem {
             $this->usage->rollup($item, $preview->closing);
 
-            if ($preview->unused->isPositive()) {
+            if ($credit && $preview->unused->isPositive()) {
                 $this->prorationCharge($item, LineKind::Credit, $preview->unused->negated(), 'Unused '.$oldName);
             }
 

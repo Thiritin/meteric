@@ -405,6 +405,26 @@ $item = Meteric::setQuantity($item, 5); // from 3 → 5, prorated increase charg
 Increasing quantity books a prorated charge; decreasing books a prorated credit.
 The item's `quantity` is updated either way.
 
+## Reductions without a credit
+
+Every call above that can lower what an item costs takes a trailing
+`?DowngradePolicy $downgrade` argument: `addAddon` (for the group member it swaps
+out), `removeAddon`, `setAddonQuantity`, `setOption`, `chooseOption` and
+`setQuantity`. Left out, it is `Credit`, and the reduction books the prorated
+credit described above. `DowngradePolicy::Discard` makes the change at once and
+books no credit, so the unused value of the higher amount is forfeited. Increases
+are charged the same under either policy.
+
+```php
+use Meteric\Enums\DowngradePolicy;
+
+Meteric::removeAddon($addon, downgrade: DowngradePolicy::Discard);
+Meteric::chooseOption($item, $smallerValue, downgrade: DowngradePolicy::Discard);
+```
+
+`Defer` and `Refund` belong to plan changes and throw `InvalidArgumentException`
+here: an item change has no renewal to wait for and no document of its own.
+
 ## When the change is billed
 
 All of these write `pending` charges and credits with the item's current period

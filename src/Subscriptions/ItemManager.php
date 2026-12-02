@@ -10,6 +10,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Meteric\Contracts\Clock;
 use Meteric\Enums\ChargeReason;
+use Meteric\Enums\DowngradePolicy;
 use Meteric\Enums\ItemState;
 use Meteric\Enums\LineKind;
 use Meteric\Exceptions\CatalogRowInactive;
@@ -26,6 +27,10 @@ use Meteric\Support\Models;
  * Mid-cycle item mutations — addons, configurable options, quantity. Each change
  * is prorated over the item's remaining period and produces its own itemized
  * charge (or credit), so the invoice breakdown stays line-by-line.
+ *
+ * A reduction credits the unused value by default. Passing
+ * DowngradePolicy::Discard drops the credit instead, so the unused value is
+ * forfeited. Defer and Refund are plan-change policies and are refused here.
  */
 final class ItemManager
 {
@@ -34,16 +39,17 @@ final class ItemManager
         private Prorator $prorator,
     ) {}
 
-    /** Book an addon. If it belongs to a group, the active one in that group is swapped out (credited). */
-    public function addAddon(SubscriptionItem $item, Price $price, ?string $group = null, float $qty = 1, ?CarbonImmutable $at = null): Addon
+    /** Book an addon. If it belongs to a group, the active one in that group is swapped out under $downgrade. */
+    public function addAddon(SubscriptionItem $item, Price $price, ?string $group = null, float $qty = 1, ?CarbonImmutable $at = null, ?DowngradePolicy $downgrade = null): Addon
     {
         $at ??= $this->clock->now();
         $this->guardRelative($item, $price);
+        $this->credits($downgrade);
 
-        return DB::transaction(function () use ($item, $price, $group, $qty, $at): Addon {
+        return DB::transaction(function () use ($item, $price, $group, $qty, $at, $downgrade): Addon {
             if ($group !== null) {
                 foreach ($item->addons()->where('group_key', $group)->where('state', ItemState::Active->value)->get() as $old) {
-                    $this->removeAddon($old, $at);
+                    $this->removeAddon($old, $at, $downgrade);
                 }
             }
 
@@ -78,17 +84,19 @@ final class ItemManager
         }
     }
 
-    /** Remove an addon mid-cycle with a prorated credit for the unused portion. */
-    public function removeAddon(Addon $addon, ?CarbonImmutable $at = null): void
+    /** Remove an addon mid-cycle, crediting the unused portion unless $downgrade discards it. */
+    public function removeAddon(Addon $addon, ?CarbonImmutable $at = null, ?DowngradePolicy $downgrade = null): void
     {
         $at ??= $this->clock->now();
         $item = $addon->item;
         $price = $addon->price;
         $full = $price->isRelative() ? $price->amountOfBase($item->periodAmount()) : $price->amountForQuantity((float) $addon->quantity);
 
-        $this->charge($item, 'addon', $addon->id, LineKind::Credit,
-            $this->prorate($item, $full, $at)->negated(),
-            'Removed '.($price->product->name ?? 'addon'));
+        if ($this->credits($downgrade)) {
+            $this->charge($item, 'addon', $addon->id, LineKind::Credit,
+                $this->prorate($item, $full, $at)->negated(),
+                'Removed '.($price->product->name ?? 'addon'));
+        }
 
         $addon->forceFill(['state' => ItemState::Canceled])->save();
     }
@@ -96,25 +104,26 @@ final class ItemManager
     /**
      * Change a booked addon's quantity. The difference between the two period
      * totals is prorated over what is left of the cycle: a charge going up, a
-     * credit going down. A relative addon ignores its quantity, so only the
-     * row changes.
+     * credit going down unless $downgrade discards it. A relative addon
+     * ignores its quantity, so only the row changes.
      */
-    public function setAddonQuantity(Addon $addon, float $qty, ?CarbonImmutable $at = null): Addon
+    public function setAddonQuantity(Addon $addon, float $qty, ?CarbonImmutable $at = null, ?DowngradePolicy $downgrade = null): Addon
     {
         $at ??= $this->clock->now();
+        $credits = $this->credits($downgrade);
 
         if ($addon->state !== ItemState::Active) {
             throw new \InvalidArgumentException("Addon {$addon->id} is not active.");
         }
 
-        return DB::transaction(function () use ($addon, $qty, $at): Addon {
+        return DB::transaction(function () use ($addon, $qty, $at, $credits): Addon {
             $item = $addon->item;
             $price = $addon->price;
 
             if (! $price->isRelative()) {
                 $delta = $price->amountForQuantity($qty)->minus($price->amountForQuantity((float) $addon->quantity));
 
-                if (! $delta->isZero()) {
+                if ($delta->isPositive() || ($delta->isNegative() && $credits)) {
                     $prorated = $this->prorate($item, $delta->abs(), $at);
                     $up = $delta->isPositive();
                     $this->charge($item, 'addon', $addon->id, $up ? LineKind::Addon : LineKind::Credit,
@@ -134,9 +143,10 @@ final class ItemManager
      * Quantity options honour optional min/max bounds. A one-time setup fee on the
      * price is charged once, when the option is first added.
      */
-    public function setOption(SubscriptionItem $item, string $key, string $value, string $type, ?Price $price = null, float $qty = 1, ?CarbonImmutable $at = null, ?float $min = null, ?float $max = null, ?string $label = null): ItemOption
+    public function setOption(SubscriptionItem $item, string $key, string $value, string $type, ?Price $price = null, float $qty = 1, ?CarbonImmutable $at = null, ?float $min = null, ?float $max = null, ?string $label = null, ?DowngradePolicy $downgrade = null): ItemOption
     {
         $at ??= $this->clock->now();
+        $credits = $this->credits($downgrade);
 
         if ($min !== null && $qty < $min) {
             throw new \InvalidArgumentException("Option {$key} quantity {$qty} is below the minimum {$min}.");
@@ -145,7 +155,7 @@ final class ItemManager
             throw new \InvalidArgumentException("Option {$key} quantity {$qty} is above the maximum {$max}.");
         }
 
-        return DB::transaction(function () use ($item, $key, $value, $type, $price, $qty, $at, $min, $max, $label): ItemOption {
+        return DB::transaction(function () use ($item, $key, $value, $type, $price, $qty, $at, $min, $max, $label, $credits): ItemOption {
             $existing = $item->options()->where('key', $key)->first();
             $oldQty = (float) ($existing->quantity ?? 0);
 
@@ -176,7 +186,7 @@ final class ItemManager
                 default => null,
             };
 
-            if ($delta !== null && ! $delta->isZero()) {
+            if ($delta !== null && ($delta->isPositive() || ($delta->isNegative() && $credits))) {
                 $prorated = $this->prorate($item, $delta->abs(), $at);
                 $up = $delta->isPositive();
                 $this->charge($item, 'item_option', $option->id, $up ? LineKind::Option : LineKind::Credit, $up ? $prorated : $prorated->negated(), ucfirst($key));
@@ -190,7 +200,7 @@ final class ItemManager
      * Select a catalog option value (dropdown/radio/quantity/toggle). Resolves
      * the option's key, type, bounds, and the value's Price, then sets it.
      */
-    public function chooseOption(SubscriptionItem $item, ProductOptionValue $value, float $qty = 1, ?CarbonImmutable $at = null): ItemOption
+    public function chooseOption(SubscriptionItem $item, ProductOptionValue $value, float $qty = 1, ?CarbonImmutable $at = null, ?DowngradePolicy $downgrade = null): ItemOption
     {
         $option = $value->option;
         if (! $value->isBookable()) {
@@ -199,18 +209,19 @@ final class ItemManager
 
         return $this->setOption(
             $item, $option->key, $value->value, $option->type->value,
-            $value->price, $qty, $at, $option->min_qty, $option->max_qty, $value->label ?? $value->value,
+            $value->price, $qty, $at, $option->min_qty, $option->max_qty, $value->label ?? $value->value, $downgrade,
         );
     }
 
-    /** Change the base quantity of an item, prorating the difference. */
-    public function setQuantity(SubscriptionItem $item, float $newQty, ?CarbonImmutable $at = null): SubscriptionItem
+    /** Change the base quantity of an item, prorating the difference. A decrease credits unless $downgrade discards it. */
+    public function setQuantity(SubscriptionItem $item, float $newQty, ?CarbonImmutable $at = null, ?DowngradePolicy $downgrade = null): SubscriptionItem
     {
         $at ??= $this->clock->now();
         $delta = $newQty - (float) $item->quantity;
+        $credits = $this->credits($downgrade);
 
-        return DB::transaction(function () use ($item, $newQty, $delta, $at): SubscriptionItem {
-            if ($delta != 0.0) {
+        return DB::transaction(function () use ($item, $newQty, $delta, $at, $credits): SubscriptionItem {
+            if ($delta > 0 || ($delta < 0 && $credits)) {
                 $deltaFull = $item->price->amountFor(abs($delta));
                 $prorated = $this->prorate($item, $deltaFull, $at);
                 $amount = $delta > 0 ? $prorated : $prorated->negated();
@@ -222,6 +233,16 @@ final class ItemManager
 
             return $item->refresh();
         });
+    }
+
+    /** Whether a reduction writes a credit. Null keeps the historical Credit behaviour. */
+    private function credits(?DowngradePolicy $policy): bool
+    {
+        return match ($policy ?? DowngradePolicy::Credit) {
+            DowngradePolicy::Credit => true,
+            DowngradePolicy::Discard => false,
+            default => throw new \InvalidArgumentException("Item changes take Credit or Discard, not {$policy->value}."),
+        };
     }
 
     private function prorate(SubscriptionItem $item, Money $full, CarbonImmutable $at): Money

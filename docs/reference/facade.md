@@ -35,7 +35,7 @@ the charges whose amount changed. Throws `AccrualNotRepriceable` once the period
 holds an invoiced, settled or void charge. See
 [Repricing a period that has already accrued](/usage/products-and-prices#repricing-a-period-that-has-already-accrued).
 
-#### `switchTerm(SubscriptionItem $item, Price $newPrice, ?CarbonImmutable $at = null): SubscriptionItem`
+#### `switchTerm(SubscriptionItem $item, Price $newPrice, ?CarbonImmutable $at = null, ?DowngradePolicy $downgrade = null): SubscriptionItem`
 
 Settle the running period and open a new one from `$at` on the new price's term.
 The closing window's usage is rolled up, what it was billed and will not deliver
@@ -139,16 +139,16 @@ this, so you rarely call it directly.
 
 ## Items: addons, options, quantity
 
-#### `addAddon(SubscriptionItem $item, Price $price, ?string $group = null, float $qty = 1, ?CarbonImmutable $at = null): Addon`
+#### `addAddon(SubscriptionItem $item, Price $price, ?string $group = null, float $qty = 1, ?CarbonImmutable $at = null, ?DowngradePolicy $downgrade = null): Addon`
 
 Book a prorated addon. Members of the same `group` are swapped (the old one is
-credited out).
+credited out unless `$downgrade` is `Discard`).
 
-#### `removeAddon(Addon $addon, ?CarbonImmutable $at = null): void`
+#### `removeAddon(Addon $addon, ?CarbonImmutable $at = null, ?DowngradePolicy $downgrade = null): void`
 
-Remove an addon mid-cycle with a prorated credit for the unused portion.
+Remove an addon mid-cycle with a prorated credit for the unused portion. `Discard` books no credit.
 
-#### `setOption(SubscriptionItem $item, string $key, string $value, string $type, ?Price $price = null, float $qty = 1, ?CarbonImmutable $at = null, ?float $min = null, ?float $max = null, ?string $label = null): ItemOption`
+#### `setOption(SubscriptionItem $item, string $key, string $value, string $type, ?Price $price = null, float $qty = 1, ?CarbonImmutable $at = null, ?float $min = null, ?float $max = null, ?string $label = null, ?DowngradePolicy $downgrade = null): ItemOption`
 
 Set a configurable option (slots, OS, toggle). Prorates the price delta when a
 `price` is given; the option then recurs every renewal. `$min`/`$max` bound a
@@ -157,12 +157,12 @@ value the provisioning system reads (e.g. `1024`); `$label` is the display value
 (e.g. `1 GB RAM`). Both snapshot onto the item, so deleting the catalog option
 later does not change the selection.
 
-#### `chooseOption(SubscriptionItem $item, ProductOptionValue $value, float $qty = 1, ?CarbonImmutable $at = null): ItemOption`
+#### `chooseOption(SubscriptionItem $item, ProductOptionValue $value, float $qty = 1, ?CarbonImmutable $at = null, ?DowngradePolicy $downgrade = null): ItemOption`
 
 Apply a declared catalog option value. Reads the key, type, bounds, price, raw
 value, and display label off the `ProductOptionValue`, then calls `setOption`.
 
-#### `setQuantity(SubscriptionItem $item, float $qty, ?CarbonImmutable $at = null): SubscriptionItem`
+#### `setQuantity(SubscriptionItem $item, float $qty, ?CarbonImmutable $at = null, ?DowngradePolicy $downgrade = null): SubscriptionItem`
 
 Change an item's base quantity, prorating the difference.
 
