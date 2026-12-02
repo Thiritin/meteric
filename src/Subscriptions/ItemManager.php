@@ -78,9 +78,9 @@ final class ItemManager
             $owed = $this->prorate($item, $this->addonFull($item, $price, $qty), $at);
 
             if ($replaced === null) {
-                $this->charge($item, 'addon', $addon->id, LineKind::Addon, $owed, $desc);
+                $this->charge($item, 'addon', $addon->id, LineKind::Addon, $owed, $desc, from: $at);
             } elseif ($owed->isGreaterThan($replaced)) {
-                $this->charge($item, 'addon', $addon->id, LineKind::Addon, $owed->minus($replaced), $desc);
+                $this->charge($item, 'addon', $addon->id, LineKind::Addon, $owed->minus($replaced), $desc, from: $at);
             }
 
             // One-time setup fee, charged once when the addon is booked.
@@ -123,7 +123,7 @@ final class ItemManager
         if ($this->credits($downgrade)) {
             $this->charge($item, 'addon', $addon->id, LineKind::Credit,
                 $this->prorate($item, $full, $at)->negated(),
-                'Removed '.($price->product->name ?? 'addon'));
+                'Removed '.($price->product->name ?? 'addon'), from: $at);
         }
 
         $addon->forceFill(['state' => ItemState::Canceled])->save();
@@ -155,7 +155,7 @@ final class ItemManager
                     $prorated = $this->prorate($item, $delta->abs(), $at);
                     $up = $delta->isPositive();
                     $this->charge($item, 'addon', $addon->id, $up ? LineKind::Addon : LineKind::Credit,
-                        $up ? $prorated : $prorated->negated(), $price->product->name ?? 'Addon');
+                        $up ? $prorated : $prorated->negated(), $price->product->name ?? 'Addon', from: $at);
                 }
             }
 
@@ -217,7 +217,7 @@ final class ItemManager
             if ($delta !== null && ($delta->isPositive() || ($delta->isNegative() && $credits))) {
                 $prorated = $this->prorate($item, $delta->abs(), $at);
                 $up = $delta->isPositive();
-                $this->charge($item, 'item_option', $option->id, $up ? LineKind::Option : LineKind::Credit, $up ? $prorated : $prorated->negated(), ucfirst($key));
+                $this->charge($item, 'item_option', $option->id, $up ? LineKind::Option : LineKind::Credit, $up ? $prorated : $prorated->negated(), ucfirst($key), from: $at);
             }
 
             return $option;
@@ -254,7 +254,7 @@ final class ItemManager
                 $prorated = $this->prorate($item, $deltaFull, $at);
                 $amount = $delta > 0 ? $prorated : $prorated->negated();
                 $kind = $delta > 0 ? LineKind::Prorated : LineKind::Credit;
-                $this->charge($item, 'subscription_item', $item->id, $kind, $amount, 'Quantity change');
+                $this->charge($item, 'subscription_item', $item->id, $kind, $amount, 'Quantity change', from: $at);
             }
 
             $item->forceFill(['quantity' => $newQty])->save();
@@ -285,9 +285,15 @@ final class ItemManager
         return $this->prorator->for($period, $at, $full)->amount();
     }
 
-    private function charge(SubscriptionItem $item, string $originType, string $originId, LineKind $kind, Money $amount, string $desc, bool $covers = true): void
+    /**
+     * A mid-period charge keeps the whole period as `covers`, so repricing and
+     * the invoice read it as that period's, and records in `metadata.from` the
+     * instant it bills from, which is what `unusedCharges()` prorates over.
+     */
+    private function charge(SubscriptionItem $item, string $originType, string $originId, LineKind $kind, Money $amount, string $desc, bool $covers = true, ?CarbonImmutable $from = null): void
     {
         Charge::pendingForItem($item, [
+            ...($covers && $from !== null ? ['metadata' => ['from' => $from->toIso8601String()]] : []),
             'origin_type' => $originType,
             'origin_id' => $originId,
             'kind' => $kind,

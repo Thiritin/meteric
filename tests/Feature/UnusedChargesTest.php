@@ -2,7 +2,6 @@
 
 declare(strict_types=1);
 
-use Brick\Money\Money;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
@@ -11,6 +10,7 @@ use Meteric\Enums\FirstPeriodPolicy;
 use Meteric\Enums\UpgradePolicy;
 use Meteric\Facades\Meteric;
 use Meteric\Models\BillingAccount;
+use Meteric\Models\Invoice;
 use Meteric\Models\Price;
 use Meteric\Models\Product;
 use Meteric\Models\SubscriptionItem;
@@ -77,7 +77,7 @@ it('leaves out what a credit note already returned', function () {
     $at = CarbonImmutable::parse('2026-06-16T00:00:00Z');
     $first = Meteric::unusedCharges($item, $at)[0];
 
-    $invoice = \Meteric\Models\Invoice::find($first->invoiceId);
+    $invoice = Invoice::find($first->invoiceId);
     Meteric::creditNoteLines($invoice, [['invoice_line_id' => $first->invoiceLineId, 'net_minor' => 1000]]);
 
     expect(Meteric::unusedCharges($item, $at)[0]->unusedMinor)->toBe(500);
@@ -108,4 +108,20 @@ it('lists an addon on its own line', function () {
 
     expect($unused->sum('unusedMinor'))->toBe(2000)
         ->and($unused->pluck('originType')->all())->toContain('addon');
+});
+
+it('starts a mid-period addon or option charge at the change that raised it', function () {
+    $item = ucItem(ucPrice(3000));
+
+    Carbon::setTestNow('2026-06-11T00:00:00Z');
+    Meteric::addAddon($item, ucPrice(3000, 'addon'));
+    Meteric::setOption($item, 'location', 'fra', 'choice', ucPrice(3000, 'option'));
+    Meteric::invoicePending($item->subscription->account);
+
+    $unused = collect(Meteric::unusedCharges($item, CarbonImmutable::parse('2026-06-21T00:00:00Z')))
+        ->whereIn('originType', ['addon', 'item_option']);
+
+    // Each billed 2000 for the last 20 of 30 days, with 10 of those 20 left.
+    expect($unused->pluck('billedMinor')->all())->toBe([2000, 2000])
+        ->and($unused->pluck('unusedMinor')->all())->toBe([1000, 1000]);
 });

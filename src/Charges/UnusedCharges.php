@@ -106,8 +106,12 @@ final class UnusedCharges
         $amount = Money::ofMinor((int) $charge->amount_minor, $charge->currency);
         $ratio = $this->prorator->for($charge->covers, $at, $amount)->ratio();
 
-        if ($charge->kind === LineKind::Prorated) {
-            $from = CarbonImmutable::parse($charge->created_at);
+        // A mid-period charge bills from the change that raised it; older
+        // proration lines without the instant fall back to their creation.
+        $from = $charge->metadata['from'] ?? ($charge->kind === LineKind::Prorated ? $charge->created_at : null);
+
+        if ($from !== null) {
+            $from = CarbonImmutable::parse($from);
             $billedRatio = $this->prorator->for($charge->covers, $from, $amount)->ratio();
             $ratio = $billedRatio > 0 ? min(1.0, $ratio / $billedRatio) : 0.0;
         }
