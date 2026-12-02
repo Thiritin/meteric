@@ -339,6 +339,12 @@ final class OrderManager
 
             $this->charge($item, 'addon', $addonModel->id, LineKind::Addon, (int) $addon['amount_minor'],
                 $item->lineTitle(), $covers, (float) $addon['quantity']);
+
+            // Orders frozen before an addon carried a setup fee owe nothing here.
+            if ((int) ($addon['setup_minor'] ?? 0) > 0) {
+                $this->charge($item, 'addon', $addonModel->id, LineKind::Setup, (int) $addon['setup_minor'],
+                    ($addonModel->product->name ?? 'Addon').' setup', null, 1);
+            }
         }
 
         foreach ($content['options'] ?? [] as $opt) {

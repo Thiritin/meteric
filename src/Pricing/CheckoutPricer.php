@@ -96,6 +96,9 @@ final class CheckoutPricer
 
         $setup = $price->hasSetupFee() ? $price->setupFee() : $zero;
         $rowSetup = $setup;
+        foreach ($addons as $a) {
+            $rowSetup = $rowSetup->plus(Money::ofMinor($a['setup_minor'], $terms->currency));
+        }
         foreach ($options as $o) {
             $rowSetup = $rowSetup->plus(Money::ofMinor($o['setup_minor'], $terms->currency));
         }
@@ -357,7 +360,7 @@ final class CheckoutPricer
      * a percentage of the base's full period amount.
      *
      * @param  array{price:Price,group:?string,qty:float}  $addon
-     * @return array{product_id:string,price_id:string,group_key:?string,quantity:float,amount_minor:int}
+     * @return array{product_id:string,price_id:string,group_key:?string,quantity:float,amount_minor:int,setup_minor:int}
      */
     private function priceAddon(array $addon, Money $base, CheckoutTerms $terms): array
     {
@@ -365,6 +368,7 @@ final class CheckoutPricer
         $qty = $addon['qty'];
         $full = $price->isRelative() ? $price->amountOfBase($base) : $price->amountForQuantity($qty);
         $dueNow = $terms->trialing() ? $terms->zero() : $full;
+        $setup = $price->hasSetupFee() ? $price->setupFee() : $terms->zero();
 
         return [
             'product_id' => $price->product_id,
@@ -372,6 +376,7 @@ final class CheckoutPricer
             'group_key' => $addon['group'] ?? null,
             'quantity' => $qty,
             'amount_minor' => $dueNow->getMinorAmount()->toInt(),
+            'setup_minor' => $setup->getMinorAmount()->toInt(),
         ];
     }
 

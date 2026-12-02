@@ -66,6 +66,11 @@ final class ItemManager
             $desc = $price->isRelative() ? $price->percentLabel().'% of '.($item->product->name ?? 'plan') : ($price->product->name ?? 'Addon');
             $this->charge($item, 'addon', $addon->id, LineKind::Addon, $this->prorate($item, $full, $at), $desc);
 
+            // One-time setup fee, charged once when the addon is booked.
+            if ($price->hasSetupFee()) {
+                $this->charge($item, 'addon', $addon->id, LineKind::Setup, $price->setupFee(), ($price->product->name ?? 'Addon').' setup', covers: false);
+            }
+
             return $addon;
         });
     }
