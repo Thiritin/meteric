@@ -51,26 +51,26 @@ it('simulates a full monthly cycle S → M → S with prepaid discard downgrade'
     $item->setRelation('subscription', $sub)->setRelation('price', $s);
     expect((int) Charge::where('subscription_id', $sub->id)->sum('amount_minor'))->toBe(1000);
 
-    // Day 11 — upgrade to M: credit unused S + charge prorated M (20/30 of the month left).
+    // Day 11, upgrade to M: one line for the difference over 20/30 of the month.
     Meteric::changePlan($item, $m, at: CarbonImmutable::parse('2026-06-11T00:00:00Z'));
     $item = $item->fresh()->setRelation('subscription', $sub);
     expect($item->price_id)->toBe($m->id);
-    // 1000 (S) - 667 (unused S, 20/30) + 1333 (prorated M, 20/30) — proration second-precise
-    expect(Charge::where('subscription_id', $sub->id)->count())->toBe(3);
+    // 1000 (S) + 667 (M - S, 20/30), proration second-precise
+    expect(Charge::where('subscription_id', $sub->id)->count())->toBe(2);
 
     // Day 21 — downgrade back to S, prepaid discard: switch now, no money.
     Meteric::changePlan($item, $s, DowngradePolicy::Discard, at: CarbonImmutable::parse('2026-06-21T00:00:00Z'));
     $item = $item->fresh()->setRelation('subscription', $sub);
     expect($item->price_id)->toBe($s->id)
-        ->and(Charge::where('subscription_id', $sub->id)->count())->toBe(3); // no new charge
+        ->and(Charge::where('subscription_id', $sub->id)->count())->toBe(2); // no new charge
 
     // Day 30 — renewal bills S for July at €10.
     Meteric::renew($sub, CarbonImmutable::parse('2026-07-01T00:00:00Z'));
     expect($item->fresh()->price_id)->toBe($s->id)
         ->and(Charge::where('subscription_id', $sub->id)->where('amount_minor', 1000)->count())->toBe(2); // June S + July S
 
-    // Net billed: 1000 - 667 + 1333 + 1000 = 2666 (upgrade window, then back to S).
-    expect((int) Charge::where('subscription_id', $sub->id)->sum('amount_minor'))->toBe(2666);
+    // Net billed: 1000 + 667 + 1000 = 2667 (upgrade window, then back to S), one rounding.
+    expect((int) Charge::where('subscription_id', $sub->id)->sum('amount_minor'))->toBe(2667);
 });
 
 // ── Hourly: same S → M → S, billed purely on runtime hours, in arrears ──

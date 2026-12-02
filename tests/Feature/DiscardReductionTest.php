@@ -120,3 +120,25 @@ it('refuses a plan-change policy on an item change', function () {
 
     Meteric::removeAddon($addon, drAt(), DowngradePolicy::Refund);
 })->throws(InvalidArgumentException::class);
+
+it('forfeits every unnamed reduction when the configured default is discard', function () {
+    config(['meteric.proration.downgrade' => 'discard']);
+    $product = Product::create(['type' => 'vps', 'slug' => 'drc-'.uniqid(), 'name' => 'VPS', 'pricing_model' => 'fixed']);
+    $item = drItem(drPrice(3000, product: $product));
+    $addon = Meteric::addAddon($item, drPrice(1000), at: drAt());
+
+    Meteric::removeAddon($addon, drAt());
+    Meteric::rebasePeriod($item->fresh(), CarbonImmutable::parse('2026-06-21T00:00:00Z'), prorate: true, at: drAt());
+    Meteric::switchTerm($item->fresh(), drPrice(30000, interval: 'year', product: $product), drAt());
+
+    expect(drCredits())->toBe(0);
+});
+
+it('forfeits a prorated shortening under Discard', function () {
+    $item = drItem();
+
+    Meteric::rebasePeriod($item, CarbonImmutable::parse('2026-06-21T00:00:00Z'), prorate: true, at: drAt(), downgrade: DowngradePolicy::Discard);
+
+    expect(drCredits())->toBe(0)
+        ->and($item->fresh()->current_period->end->toIso8601String())->toBe('2026-06-21T00:00:00+00:00');
+});

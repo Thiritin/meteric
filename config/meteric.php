@@ -47,9 +47,17 @@ return [
     |--------------------------------------------------------------------------
     | Unit used to compute proration ratios. 'second' is the most precise and
     | DST/leap safe. 'day' rounds to whole days.
+    |
+    | 'downgrade' is the DowngradePolicy a reduction takes where the caller
+    | passes none: removing or shrinking an addon, an option or a quantity, a
+    | term switch, and a prorated shortening of the period. 'credit' writes the
+    | unused value as a pending negative line on the next invoice; 'discard'
+    | forfeits it. A plan change keeps its own chain (the product's policy,
+    | then 'defer').
     */
     'proration' => [
         'unit' => env('METERIC_PRORATION_UNIT', 'second'), // second | day
+        'downgrade' => env('METERIC_DOWNGRADE_POLICY', 'credit'), // credit | discard
     ],
 
     /*

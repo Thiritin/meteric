@@ -410,8 +410,10 @@ The item's `quantity` is updated either way.
 Every call above that can lower what an item costs takes a trailing
 `?DowngradePolicy $downgrade` argument: `addAddon` (for the group member it swaps
 out), `removeAddon`, `setAddonQuantity`, `setOption`, `chooseOption` and
-`setQuantity`. Left out, it is `Credit`, and the reduction books the prorated
-credit described above. `DowngradePolicy::Discard` makes the change at once and
+`setQuantity`. Left out, it is the `meteric.proration.downgrade` config value,
+`credit` unless set, and the reduction books the prorated credit described
+above. A host that never credits sets it to `discard`, so a call that names no
+policy forfeits too. `DowngradePolicy::Discard` makes the change at once and
 books no credit, so the unused value of the higher amount is forfeited. Increases
 are charged the same under either policy.
 

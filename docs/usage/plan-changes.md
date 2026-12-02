@@ -32,16 +32,17 @@ and how it is billed.
 
 | Case | Effect |
 |------|--------|
-| `Prorate` (default) | Credit the unused portion of the old plan, charge the new plan prorated over the rest of the cycle. The item moves to the new price right away. |
+| `Prorate` (default) | Charge the difference between the new and the old plan, prorated over the rest of the cycle, as one line. The item moves to the new price right away. |
 | `Defer` | Swap at the next renewal. Keep the current plan until then. No money moves mid-cycle. |
 | `Discard` | Swap now and charge nothing for the rest of the cycle. The customer keeps what they paid for the old plan and runs on the better one until the next renewal, which bills the new plan in full. |
 
 The default prorated upgrade settles the difference for the rest of the period
-with two itemized charges:
+as one `Prorated` line, rounded once. It writes no credit line for the unused old
+plan, so the invoice carries no negative line for money that is not paid back:
 
 ```php
 // €10 → €20 plan, halfway through the month:
-// credit ~€5 unused old, charge ~€10 prorated new → ~€5 net due now.
+// one line of ~€5, the €10 difference for half the cycle.
 $item = Meteric::changePlan($item, $biggerPrice);
 ```
 
@@ -156,7 +157,8 @@ Three things happen, in this order:
 
 Pass `downgrade: DowngradePolicy::Discard` to skip step 2. The switch happens
 the same way and the unused part of the closing window is forfeited rather than
-credited. `Credit` is the default; `Defer` and `Refund` throw
+credited. Left out, the policy is `meteric.proration.downgrade` (`credit`
+unless configured); `Defer` and `Refund` throw
 `InvalidArgumentException`, since a term switch that waits is a renewal rather
 than a switch.
 

@@ -240,10 +240,12 @@ final class ItemManager
         });
     }
 
-    /** Whether a reduction writes a credit. Null keeps the historical Credit behaviour. */
+    /** Whether a reduction writes a credit. Null reads `meteric.proration.downgrade`. */
     private function credits(?DowngradePolicy $policy): bool
     {
-        return match ($policy ?? DowngradePolicy::Credit) {
+        $policy ??= DowngradePolicy::configured();
+
+        return match ($policy) {
             DowngradePolicy::Credit => true,
             DowngradePolicy::Discard => false,
             default => throw new \InvalidArgumentException("Item changes take Credit or Discard, not {$policy->value}."),

@@ -438,9 +438,9 @@ final class Meteric
         return app(SubscriptionManager::class)->clearPriceOverride($item);
     }
 
-    public function rebasePeriod(SubscriptionItem $item, CarbonImmutable $newEnd, bool $prorate = false, ?CarbonImmutable $at = null): SubscriptionItem
+    public function rebasePeriod(SubscriptionItem $item, CarbonImmutable $newEnd, bool $prorate = false, ?CarbonImmutable $at = null, ?DowngradePolicy $downgrade = null): SubscriptionItem
     {
-        return app(SubscriptionManager::class)->rebasePeriod($item, $newEnd, $prorate, $at);
+        return app(SubscriptionManager::class)->rebasePeriod($item, $newEnd, $prorate, $at, $downgrade);
     }
 
     /** What rebasePeriod() would write, without writing it. */

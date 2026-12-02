@@ -48,12 +48,13 @@ What `switchTerm()` would write, without writing it: the closing and opening
 periods, the unused credit, the closing window's rated usage with a line per
 dimension, the new period's amount, and their total. Same guards.
 
-#### `rebasePeriod(SubscriptionItem $item, CarbonImmutable $newEnd, bool $prorate = false, ?CarbonImmutable $at = null): SubscriptionItem`
+#### `rebasePeriod(SubscriptionItem $item, CarbonImmutable $newEnd, bool $prorate = false, ?CarbonImmutable $at = null, ?DowngradePolicy $downgrade = null): SubscriptionItem`
 
 Move an item's period end, keeping its start. The subscription's period follows
 the earliest active item. With `$prorate`, the span between the old end and the
 new one is charged at the full period rate as one pending line: `Prorated` when
-extended, `Credit` when shortened. Throws `PeriodNotRebasable` for an inactive
+extended, `Credit` when shortened under `DowngradePolicy::Credit`, nothing when
+shortened under `Discard`. Null `$downgrade` reads `meteric.proration.downgrade`. Throws `PeriodNotRebasable` for an inactive
 or one-off item, or an end not after the start. See
 [Rebase a period](/usage/subscriptions#rebase-a-period).
 

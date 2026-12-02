@@ -95,8 +95,9 @@ it('prorates an immediate plan change (credit old + charge new)', function () {
     Meteric::changePlan($item, $large, at: CarbonImmutable::parse('2026-06-16T00:00:00Z'));
 
     $charges = Charge::where('subscription_id', $sub->id)->get();
-    // base 1000 + credit (~-500 unused small) + prorated large (~+1500)
-    expect($charges)->toHaveCount(3)
+    // base 1000 + one prorated line for the difference (~+1000), no unused credit
+    expect($charges)->toHaveCount(2)
+        ->and($charges->where('kind', LineKind::Credit)->count())->toBe(0)
         ->and($item->fresh()->price_id)->toBe($large->id);
 
     $net = $charges->sum('amount_minor');

@@ -18,11 +18,20 @@ account stores its own currency, which overrides this once set.
 ```php
 'proration' => [
     'unit' => env('METERIC_PRORATION_UNIT', 'second'), // second | day
+    'downgrade' => env('METERIC_DOWNGRADE_POLICY', 'credit'), // credit | discard
 ],
 ```
 
 `second` is the default and is DST- and leap-safe. `day` rounds proration to
 whole days.
+
+`downgrade` is the `DowngradePolicy` a reduction takes when the call names none:
+`removeAddon`, `setAddonQuantity`, `setOption`, `chooseOption`, `setQuantity`,
+the swapped-out member of `addAddon`, `switchTerm`, and a prorated shortening in
+`rebasePeriod`. `credit` books the unused value as a pending negative line on the
+next invoice. `discard` forfeits it. A host that never credits sets `discard`,
+so a new call site that forgets the argument cannot credit either. `changePlan`
+keeps its own fallback, the product's policy and then `defer`.
 
 ## Rounding
 

@@ -160,8 +160,10 @@ $item = Meteric::rebasePeriod($item, CarbonImmutable::parse('2026-09-15'));
 
 Without `$prorate` the dates move and no money does. With `$prorate` the span
 between the old end and the new one is charged at the item's full period rate
-as one pending line: kind `Prorated` when extended, `Credit` (negative) when
-shortened. The span is priced as whole cycles at the full amount plus the used
+as one pending line: kind `Prorated` when extended. A shortening follows
+`$downgrade`: `Credit` writes it as a negative `Credit` line, `Discard` forfeits
+it and writes nothing. Left out, `$downgrade` is `meteric.proration.downgrade`
+(`credit` unless configured). The span is priced as whole cycles at the full amount plus the used
 part of the cycle the remainder starts, prorated through the configured unit.
 
 ```php
@@ -186,7 +188,7 @@ period, is not recurring, or `$newEnd` is not after the period start.
 Signatures:
 
 ```php
-rebasePeriod(SubscriptionItem $item, CarbonImmutable $newEnd, bool $prorate = false, ?CarbonImmutable $at = null): SubscriptionItem
+rebasePeriod(SubscriptionItem $item, CarbonImmutable $newEnd, bool $prorate = false, ?CarbonImmutable $at = null, ?DowngradePolicy $downgrade = null): SubscriptionItem
 previewRebase(SubscriptionItem $item, CarbonImmutable $newEnd, ?CarbonImmutable $at = null): RebasePreview
 ```
 

@@ -76,14 +76,14 @@ it('prorates against the override rather than the published price', function () 
         at: CarbonImmutable::parse('2026-06-16Z'),
     );
 
-    // Half a 30-day June left: the unused credit is half of 600, not half of
-    // the 1000 the catalog publishes. Credits are stored negative.
-    $credit = Charge::where('subscription_id', $item->subscription_id)
-        ->where('kind', LineKind::Credit->value)
+    // Half a 30-day June left: the difference is half of 3000 - 600, not half
+    // of 3000 - 1000 the catalog publishes.
+    $upgrade = Charge::where('subscription_id', $item->subscription_id)
+        ->where('kind', LineKind::Prorated->value)
         ->orderByDesc('created_at')
         ->first();
 
-    expect((int) $credit->amount_minor)->toBe(-300);
+    expect((int) $upgrade->amount_minor)->toBe(1200);
 });
 
 it('drops the override when the item moves onto another price', function () {

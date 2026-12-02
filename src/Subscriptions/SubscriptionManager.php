@@ -358,7 +358,11 @@ final class SubscriptionManager
         return $item;
     }
 
-    /** Prorate upgrade: credit the unused old and charge the prorated new. */
+    /**
+     * Prorate upgrade: one line for the difference over the rest of the cycle.
+     * An unused-old credit beside a prorated-new charge puts a negative line on
+     * the invoice for money nobody gets back, and rounds twice.
+     */
     private function prorateChange(SubscriptionItem $item, Price $newPrice, CarbonImmutable $at): SubscriptionItem
     {
         return DB::transaction(function () use ($item, $newPrice, $at): SubscriptionItem {
@@ -367,11 +371,11 @@ final class SubscriptionManager
             $qty = (float) $item->quantity;
 
             if ($period !== null) {
-                $unusedOld = $this->prorator->for($period, $at, $item->price->amountFor($qty))->amount();
-                $proratedNew = $this->prorator->for($period, $at, $newPrice->amountFor($qty))->amount();
+                $net = $this->prorator->swap($period, $at, $item->price->amountFor($qty), $newPrice->amountFor($qty));
 
-                $this->prorationCharge($item, LineKind::Credit, $unusedOld->negated(), 'Unused '.($item->price->product->name ?? 'plan'));
-                $this->prorationCharge($item, LineKind::Prorated, $proratedNew, 'Upgrade '.($newPrice->product->name ?? 'plan'));
+                if ($net->isPositive()) {
+                    $this->prorationCharge($item, LineKind::Prorated, $net, 'Upgrade '.($newPrice->product->name ?? 'plan'));
+                }
             }
 
             // The override belongs to the price it was set against, so moving
@@ -748,9 +752,21 @@ final class SubscriptionManager
         return $item->refresh();
     }
 
-    public function rebasePeriod(SubscriptionItem $item, CarbonImmutable $newEnd, bool $prorate = false, ?CarbonImmutable $at = null): SubscriptionItem
+    /**
+     * With $prorate, an extension is charged and a shortening is settled under
+     * $downgrade: Credit writes it as a pending negative line, Discard forfeits
+     * it. Null reads `meteric.proration.downgrade`.
+     */
+    public function rebasePeriod(SubscriptionItem $item, CarbonImmutable $newEnd, bool $prorate = false, ?CarbonImmutable $at = null, ?DowngradePolicy $downgrade = null): SubscriptionItem
     {
+        $downgrade ??= DowngradePolicy::configured();
+
+        if (! in_array($downgrade, [DowngradePolicy::Credit, DowngradePolicy::Discard], true)) {
+            throw new \InvalidArgumentException("A shortened period takes Credit or Discard, not {$downgrade->value}.");
+        }
+
         $preview = $this->previewRebase($item, $newEnd, $at);
+        $prorate = $prorate && ($preview->kind !== LineKind::Credit || $downgrade === DowngradePolicy::Credit);
 
         return DB::transaction(function () use ($item, $preview, $prorate): SubscriptionItem {
             $item->forceFill(['current_period' => $preview->period])->save();
@@ -787,14 +803,16 @@ final class SubscriptionManager
      *
      * Every figure is pending, so the caller decides when to invoice. No
      * document is produced here. DowngradePolicy::Discard skips step 2 and the
-     * unused value is forfeited; Credit, the default, writes it.
+     * unused value is forfeited; Credit writes it. Null reads
+     * `meteric.proration.downgrade`.
      *
      * @throws TermNotSwitchable
      */
     public function switchTerm(SubscriptionItem $item, Price $newPrice, ?CarbonImmutable $at = null, ?DowngradePolicy $downgrade = null): SubscriptionItem
     {
         $at ??= $this->clock->now();
-        $credit = match ($downgrade ?? DowngradePolicy::Credit) {
+        $downgrade ??= DowngradePolicy::configured();
+        $credit = match ($downgrade) {
             DowngradePolicy::Credit => true,
             DowngradePolicy::Discard => false,
             default => throw new \InvalidArgumentException("A term switch takes Credit or Discard, not {$downgrade->value}."),
