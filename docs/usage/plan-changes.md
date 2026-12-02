@@ -211,6 +211,35 @@ exception: it issues a credit note against the invoice that billed the current
 period and fires `CreditNoteIssued`. See [Credit notes and
 refunds](/usage/invoicing#credit-notes-and-refunds).
 
+## What is still unused
+
+`unusedCharges()` answers what an item has already been invoiced for time after
+an instant, so a host can return it as credit notes of its own while the change
+itself runs under `Discard`:
+
+```php
+foreach (Meteric::unusedCharges($item, now()) as $unused) {
+    $unused->invoiceId;      // the invoice that billed it
+    $unused->invoiceLineId;  // the line to credit
+    $unused->originType;     // subscription_item, item_option or addon
+    $unused->unusedMinor;    // net, after anything already credited on that line
+}
+```
+
+It reads only. Each entry is one invoiced charge of the item (the period, an
+option, an addon) whose window runs past the instant, with the part after it:
+
+- A period, option or addon charge is prorated over its own window, through the
+  configured `Prorator`, so the figure matches every other proration.
+- A proration charge carries the whole period as its window but bills only from
+  the change that raised it, so its window starts at its creation. An upgrade
+  billed on a second invoice is listed against that invoice.
+- What non-void credit notes already returned on the line is subtracted, so the
+  same time is never listed twice.
+- A charge with no line on a live invoice is not listed: nothing was billed yet.
+- Metered usage pays for what already happened and is never listed. Discounts
+  are not listed either; how a discount share comes back is the host's rule.
+
 ## Hourly and metered plans
 
 Usage-based plans bill in arrears at the real rate. There is no prepaid value to

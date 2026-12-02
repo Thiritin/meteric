@@ -45,6 +45,8 @@ use Meteric\Subscriptions\RebasePreview;
 use Meteric\Subscriptions\SubscriptionBuilder;
 use Meteric\Subscriptions\SubscriptionManager;
 use Meteric\Subscriptions\TermSwitchPreview;
+use Meteric\Charges\UnusedCharge;
+use Meteric\Charges\UnusedCharges;
 use Meteric\Support\Models;
 use Meteric\Support\Period;
 use Meteric\Tax\Vies\Vies;
@@ -453,6 +455,18 @@ final class Meteric
     public function switchTerm(SubscriptionItem $item, Price $newPrice, ?CarbonImmutable $at = null, ?DowngradePolicy $downgrade = null): SubscriptionItem
     {
         return app(SubscriptionManager::class)->switchTerm($item, $newPrice, $at, $downgrade);
+    }
+
+    /**
+     * The billed charges of an item (period, options, addons) whose window runs
+     * past $at, each with its invoice line and the part of it after $at that no
+     * credit note has returned yet. Usage and discounts are not listed.
+     *
+     * @return list<UnusedCharge>
+     */
+    public function unusedCharges(SubscriptionItem $item, ?CarbonImmutable $at = null): array
+    {
+        return app(UnusedCharges::class)->for($item, $at);
     }
 
     /** What switchTerm() would write, without writing it. */
