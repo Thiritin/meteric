@@ -6,7 +6,6 @@ namespace Meteric\Tax;
 
 use Ibericode\Vat\Countries;
 use Ibericode\Vat\Rates;
-use Ibericode\Vat\Validator;
 use Illuminate\Support\Manager;
 use Meteric\Contracts\TaxResolver;
 
@@ -55,7 +54,7 @@ final class TaxResolverManager extends Manager
 
         return new DatabaseTaxResolver(
             countries: new Countries,
-            validator: ($cfg['ibericode']['verify_vat_id'] ?? true) ? new Validator : null,
+            validator: ($cfg['ibericode']['verify_vat_id'] ?? true) ? new RememberingValidator : null,
             merchantCountry: $cfg['merchant_country'] ?? 'DE',
         );
     }
@@ -69,7 +68,7 @@ final class TaxResolverManager extends Manager
 
         return new IbericodeVatResolver(
             rates: new Rates((string) $path, (int) ($ib['refresh_interval'] ?? 43200)),
-            validator: new Validator,
+            validator: new RememberingValidator,
             countries: new Countries,
             merchantCountry: $cfg['merchant_country'] ?? 'DE',
             verifyVatId: (bool) ($ib['verify_vat_id'] ?? true),

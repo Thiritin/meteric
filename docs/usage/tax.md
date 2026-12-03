@@ -103,6 +103,12 @@ country with a valid VAT id is reverse-charged rather than taxed. Turn VIES
 verification off with `METERIC_VERIFY_VAT_ID=false`, which then trusts the mere
 presence of a VAT id.
 
+Tax is resolved per quote line, so the drivers verify through
+`RememberingValidator`, which keeps each VIES answer per id for ten minutes in
+the process. A screen that quotes many baskets for one customer asks VIES once
+rather than once per line. A failed call is not kept, and the next line asks
+again.
+
 ## Qualified VIES check
 
 The reverse-charge decision above only needs a valid/invalid answer. For a
