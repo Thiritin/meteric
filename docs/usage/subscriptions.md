@@ -144,6 +144,33 @@ use Meteric\Models\Subscription;
 Subscription::dueForRenewal(CarbonImmutable::now())->get();
 ```
 
+## Renew once on another term
+
+A customer on a monthly price who wants to pay a year ahead, once, without moving
+to yearly: `renewOnce()` accrues the item's next period on another term of the
+same product and leaves the item on its own price. The period after it renews on
+the item's own term again.
+
+```php
+$charges = Meteric::renewOnce($item, $yearly);
+```
+
+Exactly one period is bought, starting where the current one ends, whatever the
+clock says: called ahead of time it buys the period after the paid one, called
+after a lapse it buys the one that follows the last paid one. Options and addons
+bill with the period as on every accrual, a relative addon as a percentage of the
+price bought. A scheduled cancellation the period would start on or after accrues
+nothing, as in `renew()`. It is idempotent through the same billing-period guard.
+
+It throws `Meteric\Exceptions\PeriodNotRenewable` when the item is not active or
+has no period, the subscription does not bill, either price is not a recurring
+in-advance term, the price belongs to another product or currency, or the item
+has a plan change pending. Moving the item onto the other term for good is
+[`switchTerm()`](/usage/plan-changes#term-changes).
+
+`ChargeAccruer::accrue()` takes the price as an optional fourth argument for
+this; left out, the item's own price bills.
+
 ## Rebase a period
 
 Staff sometimes move a service's paid-until date by hand: a goodwill extension,

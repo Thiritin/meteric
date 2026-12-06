@@ -39,12 +39,16 @@ final class ChargeAccruer
      * same plan is accrued for a renewal and for the opening period of a plan
      * change, and only the caller knows which this is.
      *
+     * $price bills the plan on a price other than the item's own without moving
+     * the item onto it: `renewOnce()` buys one period on another term this way.
+     * Left out, the item's own price bills, as it always has.
+     *
      * @return list<Charge> the charges created (free periods produce none)
      */
-    public function accrue(SubscriptionItem $item, BillingPlan $plan, ChargeReason $reason = ChargeReason::Renewal): array
+    public function accrue(SubscriptionItem $item, BillingPlan $plan, ChargeReason $reason = ChargeReason::Renewal, ?Price $price = null): array
     {
-        $price = $item->price;
-        $full = $item->periodAmount();
+        $price ??= $item->price;
+        $full = $price->amountFor((float) $item->quantity);
 
         return DB::transaction(function () use ($item, $plan, $price, $full, $reason): array {
             $created = [];
@@ -76,7 +80,7 @@ final class ChargeAccruer
                 // Configurable options and addons recur with the item: bill each
                 // for the same period. Gated by the base reservation above, so a
                 // re-run of an already-billed period skips these too.
-                $period = array_merge($period, $this->billExtras($item, $pp->period, $reason));
+                $period = array_merge($period, $this->billExtras($item, $pp->period, $reason, $full));
 
                 // A discount comes off what the period actually billed, so it
                 // is raised last and reads the figures above it.
@@ -227,7 +231,7 @@ final class ChargeAccruer
      *
      * @return list<Charge>
      */
-    private function billExtras(SubscriptionItem $item, Period $period, ChargeReason $reason): array
+    private function billExtras(SubscriptionItem $item, Period $period, ChargeReason $reason, Money $base): array
     {
         $created = [];
 
@@ -252,7 +256,7 @@ final class ChargeAccruer
             ], $reason);
         }
 
-        foreach ($this->addonAmounts($item, $item->periodAmount()) as ['addon' => $addon, 'amount' => $amount, 'relative' => $relative]) {
+        foreach ($this->addonAmounts($item, $base) as ['addon' => $addon, 'amount' => $amount, 'relative' => $relative]) {
             if ($amount->isZero()) {
                 continue;
             }

@@ -9,6 +9,8 @@ use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Meteric\Accounts\AccountTransfer;
+use Meteric\Charges\UnusedCharge;
+use Meteric\Charges\UnusedCharges;
 use Meteric\Contracts\InvoiceDriver;
 use Meteric\Enums\DiscountState;
 use Meteric\Enums\DowngradePolicy;
@@ -45,8 +47,6 @@ use Meteric\Subscriptions\RebasePreview;
 use Meteric\Subscriptions\SubscriptionBuilder;
 use Meteric\Subscriptions\SubscriptionManager;
 use Meteric\Subscriptions\TermSwitchPreview;
-use Meteric\Charges\UnusedCharge;
-use Meteric\Charges\UnusedCharges;
 use Meteric\Support\Models;
 use Meteric\Support\Period;
 use Meteric\Tax\Vies\Vies;
@@ -414,6 +414,17 @@ final class Meteric
     public function renew(Subscription $sub, ?CarbonImmutable $at = null): array
     {
         return app(SubscriptionManager::class)->renew($sub, $at);
+    }
+
+    /**
+     * Buy an item's next period once on another term of its product, leaving the
+     * item on its own price for the periods after.
+     *
+     * @return list<Charge>
+     */
+    public function renewOnce(SubscriptionItem $item, Price $price): array
+    {
+        return app(SubscriptionManager::class)->renewOnce($item, $price);
     }
 
     /** Move an item's period end, keeping the start; optionally charge or credit the span at the full rate. */

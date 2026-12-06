@@ -30,6 +30,7 @@ use Meteric\Events\SubscriptionPaused;
 use Meteric\Events\SubscriptionRenewed;
 use Meteric\Events\SubscriptionResumed;
 use Meteric\Exceptions\PeriodNotRebasable;
+use Meteric\Exceptions\PeriodNotRenewable;
 use Meteric\Exceptions\TermNotSwitchable;
 use Meteric\Exceptions\WithinMinimumTerm;
 use Meteric\Meteric;
@@ -77,6 +78,73 @@ final class SubscriptionManager
                 $item->setRelation('subscription', $sub);
                 $created = array_merge($created, $this->renewItem($item, $at));
             }
+
+            $sub->forceFill(['current_period' => $this->earliestPeriod($sub)])->save();
+
+            return $created;
+        });
+
+        if ($created !== []) {
+            SubscriptionRenewed::dispatch($sub, $created);
+        }
+
+        return $created;
+    }
+
+    /**
+     * Buy the item's next period once on another term of its own product, and
+     * leave the item on its price: the period after this one renews on the
+     * item's own term again. The opposite of `switchTerm()`, which moves the
+     * item for good.
+     *
+     * Exactly one period, starting where the current one ends, whatever the
+     * clock says: a caller buying ahead gets the period after the paid one, and
+     * a caller buying after a lapse gets the period that follows the last paid
+     * one, as `renew()` at that boundary would. Options and addons ride with the
+     * period as they do on every accrual; a relative addon is a percentage of
+     * this price's amount. A scheduled cancellation that the period would start
+     * on or after accrues nothing, as in `renew()`.
+     *
+     * A pending plan change is refused rather than applied or skipped: it was
+     * scheduled for a boundary, and buying the period on a third price at that
+     * boundary leaves no answer to which one the customer meant.
+     *
+     * @return list<Charge> the charges created (empty when the window was already billed)
+     *
+     * @throws PeriodNotRenewable
+     */
+    public function renewOnce(SubscriptionItem $item, Price $price): array
+    {
+        $sub = $item->subscription;
+        $period = $item->current_period;
+
+        if ($item->state !== ItemState::Active || $period === null) {
+            throw new PeriodNotRenewable("Item {$item->id} is not active with a running period.");
+        }
+        if (! $sub->state->isBillable()) {
+            throw new PeriodNotRenewable("Subscription {$sub->id} is {$sub->state->value}; it renews nothing.");
+        }
+        if (! $item->price->isRecurring() || ! $price->isRecurring() || $item->billingMode() === BillingMode::InArrears) {
+            throw new PeriodNotRenewable("Item {$item->id} renews once between recurring in-advance prices only.");
+        }
+        if ($price->product_id !== $item->price->product_id || $price->currency !== $sub->currency) {
+            throw new PeriodNotRenewable("Price {$price->id} is not a term of item {$item->id}'s product in {$sub->currency}.");
+        }
+        if ($item->hasPendingChange()) {
+            throw new PeriodNotRenewable("Item {$item->id} has a plan change pending.");
+        }
+
+        $cancelAt = $sub->cancel_at;
+
+        if ($cancelAt !== null && $period->end >= $cancelAt) {
+            return [];
+        }
+
+        $created = DB::transaction(function () use ($item, $sub, $price, $period): array {
+            $next = $price->recurrence()->period($period->end);
+            $item->setRelation('subscription', $sub);
+
+            $created = $this->accruer->accrue($item, new BillingPlan([new PlannedPeriod($next, LineKind::Recurring)], $next), ChargeReason::Renewal, $price);
 
             $sub->forceFill(['current_period' => $this->earliestPeriod($sub)])->save();
 
