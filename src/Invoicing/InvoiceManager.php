@@ -276,9 +276,13 @@ final class InvoiceManager
             throw new \InvalidArgumentException("Credit currency {$amount->getCurrency()->getCurrencyCode()} does not match invoice currency {$invoice->currency}.");
         }
 
-        $this->guardCreditable($invoice, $net);
+        return DB::transaction(function () use ($invoice, $amount, $reason, $meta, $net): CreditNote {
+            $locked = Models::query(Invoice::class)->whereKey($invoice->id)->lockForUpdate()->firstOrFail();
 
-        return $this->issueCreditNote($invoice, new CreditNoteDraft($amount, $reason, $meta));
+            $this->guardCreditable($locked, $net);
+
+            return $this->issueCreditNote($locked, new CreditNoteDraft($amount, $reason, $meta));
+        });
     }
 
     /**
@@ -297,52 +301,56 @@ final class InvoiceManager
             throw new \InvalidArgumentException('A line-level credit note needs at least one line.');
         }
 
-        $invoiceLines = $invoice->lines()->get()->keyBy('id');
         $requested = [];
         foreach ($lines as $row) {
-            $id = (string) $row['invoice_line_id'];
-            if (! $invoiceLines->has($id)) {
-                throw new \InvalidArgumentException("Invoice line {$id} is not on invoice {$invoice->id}.");
-            }
             if ((int) $row['net_minor'] <= 0) {
                 throw new \InvalidArgumentException('Credit note line amounts must be positive.');
             }
+            $id = (string) $row['invoice_line_id'];
             $requested[$id] = ($requested[$id] ?? 0) + (int) $row['net_minor'];
         }
 
-        foreach ($requested as $id => $net) {
-            /** @var InvoiceLine $line */
-            $line = $invoiceLines[$id];
-            $remaining = $line->amount_minor - $this->creditedOnLine($line);
-            if ($net > $remaining) {
-                throw new \InvalidArgumentException(
-                    "Credit of {$net} on line {$line->title} exceeds its remaining creditable net of {$remaining}."
-                );
+        return DB::transaction(function () use ($invoice, $lines, $requested, $reason, $meta): CreditNote {
+            $locked = Models::query(Invoice::class)->whereKey($invoice->id)->lockForUpdate()->firstOrFail();
+            $invoiceLines = $locked->lines()->get()->keyBy('id');
+
+            foreach ($requested as $id => $net) {
+                if (! $invoiceLines->has($id)) {
+                    throw new \InvalidArgumentException("Invoice line {$id} is not on invoice {$locked->id}.");
+                }
+                /** @var InvoiceLine $line */
+                $line = $invoiceLines[$id];
+                $remaining = $line->amount_minor - $this->creditedOnLine($line);
+                if ($net > $remaining) {
+                    throw new \InvalidArgumentException(
+                        "Credit of {$net} on line {$line->title} exceeds its remaining creditable net of {$remaining}."
+                    );
+                }
             }
-        }
 
-        $drafts = [];
-        $total = 0;
-        foreach ($lines as $row) {
-            /** @var InvoiceLine $line */
-            $line = $invoiceLines[(string) $row['invoice_line_id']];
-            $net = (int) $row['net_minor'];
-            $tax = $line->amount_minor > 0
-                ? BigDecimal::of($net)->multipliedBy($line->tax_minor)->dividedBy($line->amount_minor, 0, RoundingMode::HALF_UP)->toInt()
-                : 0;
-            $drafts[] = [
-                'invoice_line_id' => $line->id,
-                'title' => $row['title'] ?? $line->title,
-                'net_minor' => $net,
-                'tax_minor' => $tax,
-                'tax_rate' => (float) $line->tax_rate,
-            ];
-            $total += $net;
-        }
+            $drafts = [];
+            $total = 0;
+            foreach ($lines as $row) {
+                /** @var InvoiceLine $line */
+                $line = $invoiceLines[(string) $row['invoice_line_id']];
+                $net = (int) $row['net_minor'];
+                $tax = $line->amount_minor > 0
+                    ? BigDecimal::of($net)->multipliedBy($line->tax_minor)->dividedBy($line->amount_minor, 0, RoundingMode::HALF_UP)->toInt()
+                    : 0;
+                $drafts[] = [
+                    'invoice_line_id' => $line->id,
+                    'title' => $row['title'] ?? $line->title,
+                    'net_minor' => $net,
+                    'tax_minor' => $tax,
+                    'tax_rate' => (float) $line->tax_rate,
+                ];
+                $total += $net;
+            }
 
-        $this->guardCreditable($invoice, $total);
+            $this->guardCreditable($locked, $total);
 
-        return $this->issueCreditNote($invoice, new CreditNoteDraft(Money::ofMinor($total, $invoice->currency), $reason, $meta, $drafts));
+            return $this->issueCreditNote($locked, new CreditNoteDraft(Money::ofMinor($total, $locked->currency), $reason, $meta, $drafts));
+        });
     }
 
     /**

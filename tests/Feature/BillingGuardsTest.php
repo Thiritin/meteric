@@ -3,7 +3,9 @@
 declare(strict_types=1);
 
 use Brick\Money\Money;
+use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Meteric\Contracts\Clock;
 use Meteric\Enums\ChargeState;
@@ -12,7 +14,9 @@ use Meteric\Enums\LineKind;
 use Meteric\Facades\Meteric;
 use Meteric\Models\BillingAccount;
 use Meteric\Models\Charge;
+use Meteric\Models\CreditNote;
 use Meteric\Models\Invoice;
+use Meteric\Models\InvoiceLine;
 use Meteric\Support\FrozenClock;
 
 uses(RefreshDatabase::class);
@@ -102,6 +106,77 @@ it('refuses to credit more than the invoice net across multiple notes', function
 
     expect(fn () => Meteric::creditNote($invoice, Money::ofMinor(1, 'EUR'), 'over'))
         ->toThrow(InvalidArgumentException::class);
+});
+
+/**
+ * Two callers cannot be run at the same instant from one test, so the lock is
+ * proved the other way round, exactly as OrderNumberTest does for the number
+ * counter: a second connection is given a quarter of a second to issue a note
+ * against an invoice already locked by this test's own in-flight credit note.
+ * It does not come back with a note - it waits on the locked row rather than
+ * reading the stale "already credited" total and issuing past the invoice's
+ * net, which is the race this guards against.
+ *
+ * A plain SELECT ... FOR UPDATE only blocks a rival session on a row that
+ * session can actually see, so unlike OrderNumberTest's counter row the
+ * fixture here is committed for real on a connection RefreshDatabase never
+ * wraps, rather than left inside this test's own rolled-back transaction.
+ * Cleaned up by hand in the `finally`, since nothing auto-rolls it back.
+ */
+it('serializes two callers on the invoice row rather than both passing the credit guard', function () {
+    config(['database.connections.rival' => config('database.connections.pgsql')]);
+
+    DB::setDefaultConnection('rival');
+    $account = guardAccount();
+    guardCharge($account, 1000);
+    $invoice = Meteric::invoicePending($account);
+    DB::setDefaultConnection('pgsql');
+
+    try {
+        try {
+            // The first credit note's row lock otherwise lives until this
+            // test's own (rolled-back) transaction ends, which would make
+            // the fixture cleanup below block on it too. So this wrapper is
+            // abandoned on purpose once the assertions are in: rolling back
+            // to it releases the lock immediately instead of at teardown.
+            DB::transaction(function () use ($invoice): void {
+                Meteric::creditNote($invoice, Money::ofMinor(600, 'EUR'), 'first');
+
+                DB::connection('rival')->statement("SET statement_timeout = '250ms'");
+                DB::setDefaultConnection('rival');
+
+                try {
+                    expect(fn () => Meteric::creditNote($invoice, Money::ofMinor(400, 'EUR'), 'rival'))
+                        ->toThrow(QueryException::class, 'canceling statement due to statement timeout');
+                } finally {
+                    DB::setDefaultConnection('pgsql');
+                }
+
+                // Only the first note landed; the rival's attempt never got
+                // far enough to write one.
+                expect((int) CreditNote::where('invoice_id', $invoice->id)->sum('amount_minor'))->toBe(600);
+
+                throw new RuntimeException('release the lock');
+            });
+        } catch (RuntimeException $e) {
+            if ($e->getMessage() !== 'release the lock') {
+                throw $e;
+            }
+        }
+    } finally {
+        DB::setDefaultConnection('rival');
+        DB::connection('rival')->statement('SET statement_timeout = 0');
+        // Issued invoice lines are immutable by trigger; this is test
+        // teardown, not a business delete, so the trigger is bypassed for
+        // this one (about to be purged) session rather than worked around.
+        DB::connection('rival')->statement('SET session_replication_role = replica');
+        InvoiceLine::where('invoice_id', $invoice->id)->delete();
+        Invoice::where('id', $invoice->id)->delete();
+        Charge::where('account_id', $account->id)->delete();
+        BillingAccount::where('id', $account->id)->delete();
+        DB::setDefaultConnection('pgsql');
+        DB::purge('rival');
+    }
 });
 
 it('dates invoices from the injected clock, not wall time', function () {
