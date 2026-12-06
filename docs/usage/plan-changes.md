@@ -211,6 +211,13 @@ exception: it issues a credit note against the invoice that billed the current
 period and fires `CreditNoteIssued`. See [Credit notes and
 refunds](/usage/invoicing#credit-notes-and-refunds).
 
+Every charge a plan change writes carries `reason: Change` (`Meteric\Enums\ChargeReason`),
+stored on the row rather than only used to word the line. A host that exempts
+unpaid prepaid periods from collection (there is no claim to payment for a
+period not yet bought) can read this to tell that case apart from a charge for
+a change already delivered into the running period, which is owed whether or
+not the next period ever gets bought.
+
 ## What is still unused
 
 `unusedCharges()` answers what an item has already been invoiced for time after

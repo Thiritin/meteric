@@ -31,6 +31,7 @@ use Meteric\Support\Period;
  * @property ChargeState $state
  * @property BillingMode $billing_mode
  * @property LineKind $kind
+ * @property ChargeReason $reason
  * @property ?string $title
  * @property ?string $group
  * @property ?string $line_group
@@ -60,9 +61,11 @@ class Charge extends MetericModel
      * and an origin when the charge stems from an option or addon rather than
      * the item itself.
      *
-     * $reason says what meteric was doing, which no column records, and reaches
-     * a configured `LineLabeller` so a site can word the line for the event
-     * rather than for the product.
+     * $reason says what meteric was doing. It reaches a configured
+     * `LineLabeller` so a site can word the line for the event rather than
+     * for the product, and it is stored on the row itself, so a reader can
+     * tell a renewal accrual from a mid-cycle plan change without
+     * re-deriving it from `kind`.
      *
      * @param  array<string, mixed>  $attributes
      */
@@ -81,6 +84,7 @@ class Charge extends MetericModel
             'group' => $item->group,
             'line_group' => $item->id,
             'currency' => $sub->currency,
+            'reason' => $reason,
             ...$attributes,
         ];
 
@@ -122,6 +126,7 @@ class Charge extends MetericModel
             'deleted_at' => 'immutable_datetime',
             'billing_mode' => BillingMode::class,
             'kind' => LineKind::class,
+            'reason' => ChargeReason::class,
             'quantity' => 'float',
             'unit_minor' => 'integer',
             'unit_rate' => 'string',

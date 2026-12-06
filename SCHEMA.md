@@ -347,6 +347,7 @@ CREATE TABLE meteric_charges (
   origin_id       text NOT NULL,
   dimension_id    uuid REFERENCES meteric_meter_dimensions(id),
   kind            meteric_line_kind NOT NULL,
+  reason          meteric_charge_reason NOT NULL DEFAULT 'other', -- what meteric was doing: initial, renewal, change, usage, other
   billing_mode    meteric_billing_mode NOT NULL,
   state           meteric_charge_state NOT NULL DEFAULT 'pending',
   title           text,                        -- line name (product + resource)

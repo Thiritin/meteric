@@ -5,6 +5,7 @@ declare(strict_types=1);
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Collection;
+use Meteric\Enums\ChargeReason;
 use Meteric\Enums\DowngradePolicy;
 use Meteric\Enums\LineKind;
 use Meteric\Enums\OptionType;
@@ -197,6 +198,30 @@ it('refund downgrade with nothing invoiced writes the net as a pending credit', 
     $credit = Charge::where('kind', LineKind::Credit->value)->firstOrFail();
     expect($credit->amount_minor)->toBe(-1000)
         ->and(CreditNote::count())->toBe(0);
+});
+
+it('a prorated upgrade and a credited downgrade are both tagged reason Change, not Renewal', function () {
+    $acc = pcmAccount();
+    $small = pcmPlan(1000);
+    $large = pcmPlan(3000);
+    $item = pcmItem($acc, $small);
+    $sub = $item->subscription;
+
+    Meteric::changePlan($item->fresh()->setRelation('subscription', $sub)->setRelation('price', $small), $large, upgrade: UpgradePolicy::Prorate, at: CarbonImmutable::parse('2026-06-16Z'));
+
+    $proration = Charge::where('subscription_id', $sub->id)->where('kind', LineKind::Prorated->value)->firstOrFail();
+    expect($proration->reason)->toBe(ChargeReason::Change);
+
+    $item2 = pcmItem($acc, $large);
+    Meteric::changePlan($item2, $small, DowngradePolicy::Credit, at: CarbonImmutable::parse('2026-06-16Z'));
+
+    $credit = Charge::where('subscription_id', $item2->subscription_id)->where('kind', LineKind::Credit->value)->firstOrFail();
+    expect($credit->reason)->toBe(ChargeReason::Change);
+
+    // The next renewal, by contrast, is Renewal: a bought period, not a change.
+    Meteric::renew($sub->fresh(), CarbonImmutable::parse('2026-07-02Z'));
+    $renewal = pcmJuly($sub)->firstWhere('kind', LineKind::Recurring->value);
+    expect($renewal->reason)->toBe(ChargeReason::Renewal);
 });
 
 it('discard upgrade swaps now and charges nothing for the rest of the cycle', function () {

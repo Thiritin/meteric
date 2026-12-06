@@ -1004,6 +1004,11 @@ final class SubscriptionManager
         return $amount;
     }
 
+    /**
+     * Every caller of this is a plan change settling mid-cycle, never a
+     * renewal: the charge it writes is for a swap already delivered into
+     * the running period, not for a period not yet bought.
+     */
     private function prorationCharge(SubscriptionItem $item, LineKind $kind, Money $amount, string $desc): void
     {
         Charge::pendingForItem($item, [
@@ -1015,7 +1020,7 @@ final class SubscriptionManager
             'amount_minor' => $amount->getMinorAmount()->toInt(),
             'covers' => $item->current_period,
             'idempotency_key' => 'prorate_'.Str::uuid()->toString(),
-        ]);
+        ], ChargeReason::Change);
     }
 
     private function earliestPeriod(Subscription $sub): ?Period
