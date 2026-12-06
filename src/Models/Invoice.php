@@ -34,6 +34,7 @@ use Meteric\Tax\TaxContext;
  * @property ?CarbonImmutable $overdue_at
  * @property ?CarbonImmutable $paid_at
  * @property int $version
+ * @property ?array $tax_profile
  */
 class Invoice extends MetericModel
 {
@@ -71,7 +72,7 @@ class Invoice extends MetericModel
      */
     public function taxProfile(): array
     {
-        return $this->tax_profile ?? $this->account?->tax_profile ?? [];
+        return $this->tax_profile ?? $this->account->tax_profile ?? [];
     }
 
     /** The tax context this invoice was priced under. */

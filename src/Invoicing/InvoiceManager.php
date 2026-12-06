@@ -923,17 +923,17 @@ final class InvoiceManager
             return $charges;
         }
 
-        $ids = Collection::make($this->adjuster->adjust($account, $currency, $charges->values()))
-            ->map(fn (Charge $charge): ?string => $charge->id)
-            ->values();
+        $returned = Collection::make($this->adjuster->adjust($account, $currency, $charges->values()))->values();
 
-        if ($ids->isEmpty()) {
+        if ($returned->isEmpty()) {
             return $charges;
         }
 
-        if ($ids->contains(null)) {
+        if ($returned->contains(fn (Charge $charge): bool => ! $charge->exists)) {
             throw new \LogicException('meteric: the invoice draft adjuster returned a charge that was never saved.');
         }
+
+        $ids = $returned->map(fn (Charge $charge): string => $charge->id);
 
         // Read back rather than trust the models handed over. An adjuster works
         // with what it just wrote, and a model in memory is not always the row:

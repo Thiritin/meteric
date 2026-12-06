@@ -8,6 +8,7 @@ use Brick\Money\Money;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Support\Carbon;
 use Meteric\Casts\MoneyCast;
 use Meteric\Casts\PeriodCast;
 use Meteric\Contracts\LineLabeller;
@@ -45,6 +46,7 @@ use Meteric\Support\Period;
  * @property string $currency
  * @property ?Period $covers
  * @property ?array $metadata
+ * @property ?Carbon $created_at
  */
 class Charge extends MetericModel
 {
