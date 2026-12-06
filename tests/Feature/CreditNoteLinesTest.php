@@ -3,7 +3,9 @@
 declare(strict_types=1);
 
 use Brick\Money\Money;
+use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Meteric\Enums\ChargeState;
 use Meteric\Enums\InvoiceState;
@@ -13,6 +15,7 @@ use Meteric\Models\BillingAccount;
 use Meteric\Models\Charge;
 use Meteric\Models\CreditNoteLine;
 use Meteric\Models\Invoice;
+use Meteric\Models\InvoiceLine;
 use Meteric\Models\PaymentAllocation;
 use Meteric\Models\Refund;
 
@@ -94,6 +97,69 @@ it('refuses a line credit above the remaining creditable net of that line', func
     expect(CreditNoteLine::count())->toBe(2)
         ->and(fn () => Meteric::creditNoteLines($invoice, [['invoice_line_id' => $vps->id, 'net_minor' => 1]]))
         ->toThrow(InvalidArgumentException::class, 'remaining creditable net of 0');
+});
+
+/**
+ * Mirrors the rival-connection proof in BillingGuardsTest for the
+ * single-amount path: a second connection is given a quarter of a second to
+ * credit the same line already locked by this test's own in-flight note. It
+ * does not come back with a note - it waits on the row rather than reading
+ * the stale per-line total and crediting past what that line has left.
+ *
+ * A plain SELECT ... FOR UPDATE only blocks a rival session on a row that
+ * session can actually see, so the fixture is committed for real on a
+ * connection RefreshDatabase never wraps, rather than left inside this
+ * test's own rolled-back transaction. Cleaned up by hand in the `finally`.
+ */
+it('serializes two callers crediting the same line rather than both passing the line guard', function () {
+    config(['database.connections.rival' => config('database.connections.pgsql')]);
+
+    DB::setDefaultConnection('rival');
+    $account = cnlAccount();
+    $invoice = cnlInvoice($account);
+    $vps = $invoice->lines()->where('amount_minor', 1000)->firstOrFail();
+    DB::setDefaultConnection('pgsql');
+
+    try {
+        try {
+            // Abandoned on purpose once the assertions are in, to release
+            // the row lock immediately rather than at test teardown - see
+            // BillingGuardsTest's matching test for why.
+            DB::transaction(function () use ($invoice, $vps): void {
+                Meteric::creditNoteLines($invoice, [['invoice_line_id' => $vps->id, 'net_minor' => 600]]);
+
+                DB::connection('rival')->statement("SET statement_timeout = '250ms'");
+                DB::setDefaultConnection('rival');
+
+                try {
+                    expect(fn () => Meteric::creditNoteLines($invoice, [['invoice_line_id' => $vps->id, 'net_minor' => 400]]))
+                        ->toThrow(QueryException::class, 'canceling statement due to statement timeout');
+                } finally {
+                    DB::setDefaultConnection('pgsql');
+                }
+
+                // Only the first note's line landed; the line's remaining
+                // net is not exceeded.
+                expect((int) CreditNoteLine::where('invoice_line_id', $vps->id)->sum('net_minor'))->toBe(600);
+
+                throw new RuntimeException('release the lock');
+            });
+        } catch (RuntimeException $e) {
+            if ($e->getMessage() !== 'release the lock') {
+                throw $e;
+            }
+        }
+    } finally {
+        DB::setDefaultConnection('rival');
+        DB::connection('rival')->statement('SET statement_timeout = 0');
+        DB::connection('rival')->statement('SET session_replication_role = replica');
+        InvoiceLine::where('invoice_id', $invoice->id)->delete();
+        Invoice::where('id', $invoice->id)->delete();
+        Charge::where('account_id', $account->id)->delete();
+        BillingAccount::where('id', $account->id)->delete();
+        DB::setDefaultConnection('pgsql');
+        DB::purge('rival');
+    }
 });
 
 it('refuses a line off the invoice, a non-positive line, and an empty note', function () {
