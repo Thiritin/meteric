@@ -80,7 +80,7 @@ final class CheckoutPricer
             $row['addons'],
         );
         $options = array_map(
-            fn (array $option): array => $this->priceOption($option, $terms),
+            fn (array $option): array => $this->priceOption($option, $price, $terms),
             $row['options'],
         );
 
@@ -387,13 +387,13 @@ final class CheckoutPricer
      * @param  array{key:string,value:string,type:string,price:?Price,qty:float,min:?float,max:?float,label:?string}  $option
      * @return array{key:string,value:string,label:?string,type:string,price_id:?string,quantity:float,min_qty:?float,max_qty:?float,amount_minor:int,setup_minor:int}
      */
-    private function priceOption(array $option, CheckoutTerms $terms): array
+    private function priceOption(array $option, Price $base, CheckoutTerms $terms): array
     {
         $zero = $terms->zero();
         $price = $option['price'] ?? null;
         $qty = $option['qty'];
 
-        $recurring = $price !== null ? $price->amountForQuantity($qty) : $zero;
+        $recurring = $price !== null ? $price->amountForTerm($qty, $base) : $zero;
         $dueNow = $terms->trialing() ? $zero : $recurring;
         $setup = $price !== null && $price->hasSetupFee() ? $price->setupFee() : $zero;
 

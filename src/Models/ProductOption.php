@@ -68,11 +68,11 @@ class ProductOption extends MetericModel
 
     /**
      * Render-ready data for a form control (dropdown/quantity/toggle): the option
-     * meta plus each value priced at $qty.
+     * meta plus each value priced at $qty, per period of $term when given.
      *
      * @return array<string,mixed>
      */
-    public function toDisplay(float $qty = 1): array
+    public function toDisplay(float $qty = 1, ?Price $term = null): array
     {
         return [
             'key' => $this->key,
@@ -81,7 +81,7 @@ class ProductOption extends MetericModel
             'required' => $this->required,
             'min' => $this->min_qty,
             'max' => $this->max_qty,
-            'values' => $this->activeValues()->map(fn (ProductOptionValue $v): array => $v->toDisplay($qty))->all(),
+            'values' => $this->activeValues()->map(fn (ProductOptionValue $v): array => $v->toDisplay($qty, $term))->all(),
         ];
     }
 }

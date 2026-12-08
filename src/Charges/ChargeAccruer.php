@@ -231,11 +231,12 @@ final class ChargeAccruer
     {
         $created = [];
 
-        foreach ($this->optionAmounts($item) as ['option' => $option, 'amount' => $amount]) {
+        foreach ($this->optionAmounts($item, $item->price) as ['option' => $option, 'amount' => $amount]) {
             if ($amount->isZero()) {
                 continue;
             }
             $price = $option->price;
+            $scaled = $price->termRatio($item->price) !== null;
 
             $created[] = Charge::pendingForItem($item, [
                 'origin_type' => 'item_option',
@@ -243,9 +244,11 @@ final class ChargeAccruer
                 'kind' => LineKind::Option,
                 'description' => ucfirst($option->key),
                 'quantity' => $option->quantity,
-                'unit' => $price->interval?->value,
-                'unit_minor' => $price->unit_rate === null ? $price->amount_minor : null,
-                'unit_rate' => $price->unit_rate,
+                'unit' => ($scaled ? $item->price : $price)->interval?->value,
+                'unit_minor' => $price->unit_rate === null
+                    ? $price->scaleToTerm(Money::ofMinor($price->amount_minor, $price->currency), $item->price)->getMinorAmount()->toInt()
+                    : null,
+                'unit_rate' => $scaled ? null : $price->unit_rate,
                 'amount_minor' => $amount->getMinorAmount()->toInt(),
                 'covers' => $period,
                 'idempotency_key' => 'opt_'.substr(hash('sha256', $option->id.$period->toRange()), 0, 36),
@@ -337,7 +340,7 @@ final class ChargeAccruer
         $base = $price->amountFor((float) $item->quantity);
         $total = $base;
 
-        foreach ($this->optionAmounts($item) as ['amount' => $amount]) {
+        foreach ($this->optionAmounts($item, $price) as ['amount' => $amount]) {
             $total = $total->plus($amount);
         }
 
@@ -359,11 +362,11 @@ final class ChargeAccruer
     }
 
     /**
-     * The item's configurable options priced for one period.
+     * The item's configurable options priced for one period of $term.
      *
      * @return list<array{option:ItemOption,amount:Money}>
      */
-    private function optionAmounts(SubscriptionItem $item): array
+    private function optionAmounts(SubscriptionItem $item, Price $term): array
     {
         $priced = [];
 
@@ -372,7 +375,7 @@ final class ChargeAccruer
                 continue;
             }
 
-            $priced[] = ['option' => $option, 'amount' => $option->price->amountForQuantity((float) $option->quantity)];
+            $priced[] = ['option' => $option, 'amount' => $option->price->amountForTerm((float) $option->quantity, $term)];
         }
 
         return $priced;

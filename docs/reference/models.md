@@ -35,6 +35,8 @@ helper methods you actually call.
   - `amount`: `Money`.
   - `amountFor(float|int|string $qty): Money`: `qty × unit_rate`, or the flat amount when no rate.
   - `amountForQuantity(float $qty): Money`: `amountFor` after the `included_qty` allowance and `block_size` rounding, clamped to `min_charge_minor` and `cap_minor`. Options and addons bill through this.
+  - `amountForTerm(float $qty, ?Price $term): Money`: `amountForQuantity` scaled from this price's period to one period of `$term` (a monthly price on a yearly term is twelve months). Options bill through this.
+  - `scaleToTerm(Money $amount, ?Price $term): Money` and `termRatio(?Price $term): ?array`: the scaling itself, and the `[term, own]` ratio, null when the periods are equal, either is not recurring, or they do not convert (weeks against months).
   - `billedUnits(float $qty): float`: the post-allowance, post-block unit count `amountForQuantity` prices.
   - `isRelative(): bool`: true for the `relative` model (a percentage of a base).
   - `amountOfBase(Money $base): Money`: `percent` of `$base`, for relative addons.
@@ -154,7 +156,7 @@ maps to invoices.
 Mid-cycle item extras.
 
 - **Addon (`meteric_addons`):** `quantity`, `state`, `group_key`, `metadata`; relationships `item()`, `product()`, `price()`.
-- **ItemOption (`meteric_item_options`):** `key`, `type` (`OptionType`), `value`, `quantity`, `min_qty`, `max_qty`; relationships `item()`, `price()`; helpers `boolValue(): bool`, `amount(): ?Money` (per-period recurring charge), `toDisplay(): array` (render-ready row for a service page).
+- **ItemOption (`meteric_item_options`):** `key`, `type` (`OptionType`), `value`, `quantity`, `min_qty`, `max_qty`; relationships `item()`, `price()`; helpers `boolValue(): bool`, `amount(): ?Money` (recurring charge per period of its item, see `Price::amountForTerm`), `toDisplay(): array` (render-ready row for a service page).
 
 ## ProductAddon
 

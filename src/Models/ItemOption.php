@@ -52,10 +52,10 @@ class ItemOption extends MetericModel
         return filter_var($this->value, FILTER_VALIDATE_BOOLEAN);
     }
 
-    /** The recurring charge this option adds per period (free when it has no price). */
+    /** The recurring charge this option adds per period of its item (free when it has no price). */
     public function amount(): ?Money
     {
-        return $this->price?->amountForQuantity((float) $this->quantity);
+        return $this->price?->amountForTerm((float) $this->quantity, $this->item?->price);
     }
 
     /**

@@ -70,15 +70,15 @@ class Product extends MetericModel
     /**
      * The configurable-option catalog as render-ready data for a checkout or
      * upgrade/downgrade form: every active option that still has an active
-     * value, values priced at $qty. JSON encode it straight to the frontend.
+     * value, values priced at $qty (per period of $term when given). JSON encode it straight to the frontend.
      *
      * @return list<array<string,mixed>>
      */
-    public function optionCatalog(float $qty = 1): array
+    public function optionCatalog(float $qty = 1, ?Price $term = null): array
     {
         return $this->options()->where('active', true)->with('values.price')->get()
             ->filter(fn (ProductOption $o): bool => $o->activeValues()->isNotEmpty())
-            ->map(fn (ProductOption $o): array => $o->toDisplay($qty))
+            ->map(fn (ProductOption $o): array => $o->toDisplay($qty, $term))
             ->values()
             ->all();
     }

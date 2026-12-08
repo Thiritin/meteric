@@ -155,6 +155,24 @@ option key as its description, the price interval as its `unit`, and the period
 in `covers`. Set 32 slots once and every renewal invoice carries a 32-slot line
 for that period.
 
+### Options are billed per base term
+
+An option's price is quoted per its own interval and billed once per period of
+the item it sits on, scaled to that period: a monthly option on a yearly item
+bills twelve months, on a quarterly item three. The renewal line, the charge
+`setOption` prorates, the checkout line and `ItemOption::amount()` all use the
+term amount, and the renewal line's `unit` and `unit_minor` are per term. A
+monthly price is therefore the only option price a catalog needs; a term
+discount on the base price does not carry over to its options.
+
+`Price::amountForTerm($qty, $term)` is `amountForQuantity($qty)` scaled to one
+period of `$term`; `Price::scaleToTerm($money, $term)` scales any amount, and
+`Price::termRatio($term)` returns the `[term, own]` ratio of the two periods.
+Amounts are left as they are when the periods are equal, either price is not
+recurring, or the periods do not convert: days and weeks scale among themselves,
+months and years among themselves, and a weekly option on a monthly item bills
+its weekly amount.
+
 ### Tiered and volume pricing
 
 Because an option points at a `Price`, it inherits the price engine, including
@@ -341,8 +359,9 @@ upgrade, or downgrade form is built from data, not hardcoded fields.
 
 ### Build an order or upgrade form
 
-`Product::optionCatalog(float $qty = 1)` returns one entry per option, each
-priced at `$qty`. JSON encode it straight to the frontend.
+`Product::optionCatalog(float $qty = 1, ?Price $term = null)` returns one entry
+per option, each priced at `$qty`, per period of `$term` when one is given. JSON
+encode it straight to the frontend.
 
 ```php
 $catalog = $product->optionCatalog();        // values priced at qty 1
@@ -355,15 +374,17 @@ Each option entry carries `key`, `label`, `type`, `required`, `min`, `max`, and
 `values[]`. Each value carries `value`, `label`, `amount_minor`, `amount`
 (string), `currency`, `interval`, `pricing_model`, `included_qty`, `block_size`,
 `tiers`, and `setup_fee_minor`, enough for the client to recompute the price as
-the quantity changes. `ProductOption::toDisplay($qty)` and
-`ProductOptionValue::toDisplay($qty)` produce the per-option and per-value rows
-if you need them on their own; `ProductOptionValue::amountFor($qty)` returns the
-`Money` for a value at a quantity.
+the quantity changes. With a term, `amount_minor`, `interval` and
+`interval_count` are the term's, and `term_ratio` is the ratio the raw knobs are
+scaled by (null when nothing is scaled). `ProductOption::toDisplay($qty, $term)`
+and `ProductOptionValue::toDisplay($qty, $term)` produce the per-option and
+per-value rows if you need them on their own; `ProductOptionValue::amountFor($qty,
+$term)` returns the `Money` for a value at a quantity.
 
 ### Show the current selection on a service page
 
 Iterate the item's options and call `toDisplay()` on each, or `amount()` for the
-`Money`. These are the per-period recurring costs.
+`Money`. These are the recurring costs per period of the item.
 
 ```php
 foreach ($item->options as $option) {

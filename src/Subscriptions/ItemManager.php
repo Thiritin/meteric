@@ -192,8 +192,8 @@ final class ItemManager
             // price at the old quantity: a choice option changes price when its
             // value changes, and reading the old total off the new price would
             // find no difference and charge nothing.
-            $was = $existing?->price?->amountForQuantity($oldQty);
-            $now = $price?->amountForQuantity($qty);
+            $was = $existing?->price?->amountForTerm($oldQty, $item->price);
+            $now = $price?->amountForTerm($qty, $item->price);
 
             $option = Models::query(ItemOption::class)->updateOrCreate(
                 ['item_id' => $item->id, 'key' => $key],

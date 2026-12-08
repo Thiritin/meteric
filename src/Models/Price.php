@@ -308,6 +308,52 @@ class Price extends MetericModel
     }
 
     /**
+     * amountForQuantity() billed once per period of $term: a price per month on
+     * a yearly term bills twelve months, on a quarterly term three. See
+     * scaleToTerm() for when the amount is left as it is.
+     */
+    public function amountForTerm(float $quantity, ?Price $term): Money
+    {
+        return $this->scaleToTerm($this->amountForQuantity($quantity), $term);
+    }
+
+    /**
+     * Scale an amount quoted per this price's period to one period of $term.
+     * Unchanged when either side is not recurring, the periods are equal, or
+     * they do not convert (days and weeks against months and years).
+     */
+    public function scaleToTerm(Money $amount, ?Price $term): Money
+    {
+        $ratio = $this->termRatio($term);
+
+        return $ratio === null ? $amount : $amount->multipliedBy($ratio[0])->dividedBy($ratio[1], RoundingMode::HALF_UP);
+    }
+
+    /**
+     * The term's period over this price's period as [numerator, denominator],
+     * or null when there is nothing to scale.
+     *
+     * @return array{int,int}|null
+     */
+    public function termRatio(?Price $term): ?array
+    {
+        if ($term === null || ! $this->isRecurring() || ! $term->isRecurring()) {
+            return null;
+        }
+
+        $length = fn (Interval $i, int $n): array => match ($i) {
+            Interval::Day => ['day', $n],
+            Interval::Week => ['day', 7 * $n],
+            Interval::Month => ['month', $n],
+            Interval::Year => ['month', 12 * $n],
+        };
+        [$unit, $own] = $length($this->interval, $this->interval_count ?? 1);
+        [$termUnit, $terms] = $length($term->interval, $term->interval_count ?? 1);
+
+        return $unit !== $termUnit || $own === $terms ? null : [$terms, $own];
+    }
+
+    /**
      * Render-ready data for a checkout form: the price at $qty plus the raw
      * pricing knobs so a client can recompute as the quantity changes.
      *
