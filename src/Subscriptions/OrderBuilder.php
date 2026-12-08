@@ -237,7 +237,7 @@ final class OrderBuilder
 
         return $this->option(
             $option->key, $value->value, $option->type->value,
-            $value->price, $qty, $option->min_qty, $option->max_qty, $value->label ?? $value->value,
+            $value->priceFor($this->items[$this->currentKey()]['price']), $qty, $option->min_qty, $option->max_qty, $value->label ?? $value->value,
         );
     }
 

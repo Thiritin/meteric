@@ -21,9 +21,9 @@ Conventions: all tables `meteric_*`, money = `*_minor BIGINT` + `currency
 CHAR(3)`, time = `timestamptz`, periods = `tstzrange [start, end)`. Morphs =
 `*_type TEXT` + `*_id` (uuid or bigint via text; host PK type configurable).
 
-> **Scope.** Seven tables that ship in the migrations have no DDL here yet:
+> **Scope.** Eight tables that ship in the migrations have no DDL here yet:
 > `meteric_orders`, `meteric_product_options`, `meteric_product_option_values`,
-> `meteric_product_addons`, `meteric_tax_rates`, `meteric_tax_registrations`,
+> `meteric_option_value_prices`, `meteric_product_addons`, `meteric_tax_rates`, `meteric_tax_registrations`,
 > `meteric_document_numbers`. Read `database/migrations/` for those.
 
 ### Money precision rule

@@ -98,3 +98,34 @@ it('prices an option on an order line for the line term', function () {
     expect($order->contents[0]['options'][0]['amount_minor'])->toBe(4284)
         ->and($value->toDisplay(1, $yearly))->toMatchArray(['amount_minor' => 4284, 'interval' => 'year', 'term_ratio' => [12, 1]]);
 });
+
+it('bills an option value at its own term price before scaling its base price', function () {
+    test()->travelTo(CarbonImmutable::parse('2026-01-01T00:00:00Z'));
+    $product = otProduct();
+    $monthly = otPrice($product->id, 1000, 'month');
+    $yearly = otPrice($product->id, 10000, 'year');
+    $quarterly = otPrice($product->id, 3000, 'month', 3);
+    $option = ProductOption::create(['product_id' => $product->id, 'key' => 'ip', 'label' => 'IPv4', 'type' => OptionType::Choice->value]);
+    $value = ProductOptionValue::create(['option_id' => $option->id, 'value' => 'own', 'label' => 'Own', 'price_id' => otPrice($product->id, 122, 'month', purpose: 'option')->id]);
+    $value->setTermPrice(otPrice($product->id, 1500, 'year', purpose: 'option'));
+    $value->setTermPrice($ownYear = otPrice($product->id, 1462, 'year', purpose: 'option'));
+
+    expect($value->termPrices()->count())->toBe(1)
+        ->and($value->priceFor($yearly)->id)->toBe($ownYear->id)
+        ->and($value->priceFor($monthly)->id)->toBe($value->price_id)
+        ->and($value->amountFor(1, $quarterly)->getMinorAmount()->toInt())->toBe(366);
+
+    $sub = Meteric::subscribe()->account(otAccount())->at(CarbonImmutable::parse('2026-01-01Z'))->add($yearly, 1)->create();
+    $item = $sub->items()->first();
+    Meteric::chooseOption($item, $value, at: CarbonImmutable::parse('2026-01-01Z'));
+    Meteric::renew($sub->fresh(), CarbonImmutable::parse('2027-01-01Z'));
+
+    $renewal = Charge::where('kind', LineKind::Option->value)->whereRaw("lower(covers) = '2027-01-01 00:00:00+00'")->sole();
+    $order = Meteric::createOrder()->account(otAccount())->firstPeriod(FirstPeriodPolicy::FullPeriod)->add($yearly, 1)->chooseOption($value)->create();
+
+    expect($item->options()->sole()->price_id)->toBe($ownYear->id)
+        ->and($renewal->amount_minor)->toBe(1462)
+        ->and($renewal->unit)->toBe('year')
+        ->and($order->contents[0]['options'][0]['amount_minor'])->toBe(1462)
+        ->and($value->toDisplay(1, $yearly))->toMatchArray(['amount_minor' => 1462, 'interval' => 'year', 'term_ratio' => null]);
+});

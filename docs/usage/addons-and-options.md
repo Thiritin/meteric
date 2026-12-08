@@ -157,13 +157,27 @@ for that period.
 
 ### Options are billed per base term
 
-An option's price is quoted per its own interval and billed once per period of
-the item it sits on, scaled to that period: a monthly option on a yearly item
-bills twelve months, on a quarterly item three. The renewal line, the charge
+An option is billed once per period of the item it sits on. A catalog value can
+carry an explicit price for each interval it sells on; without one, its base
+price is scaled to the item's period: a monthly option on a yearly item bills
+twelve months, on a quarterly item three. The renewal line, the charge
 `setOption` prorates, the checkout line and `ItemOption::amount()` all use the
-term amount, and the renewal line's `unit` and `unit_minor` are per term. A
-monthly price is therefore the only option price a catalog needs; a term
-discount on the base price does not carry over to its options.
+term amount, and the renewal line's `unit` and `unit_minor` are per term. A term
+discount on the base price does not carry over to its options; give the value a
+term price to discount it, or to land on a round gross figure that twelve
+rounded monthly nets would miss.
+
+```php
+$value = ProductOptionValue::create([..., 'price_id' => $monthly->id]); // base price
+$value->setTermPrice($yearly);       // 14,62 a year instead of 12 x 1,22
+$value->priceFor($itemPrice);        // the yearly price on a yearly item, else the base
+```
+
+`setTermPrice()` replaces the term price the value had on the same interval and
+currency. `chooseOption()`, on a live item and on an order line, books the value
+at `priceFor()` of the item's price, so the `ItemOption` points at the term
+price and renews at it. An item that later switches term keeps the price it was
+booked at, scaled to the new term.
 
 `Price::amountForTerm($qty, $term)` is `amountForQuantity($qty)` scaled to one
 period of `$term`; `Price::scaleToTerm($money, $term)` scales any amount, and

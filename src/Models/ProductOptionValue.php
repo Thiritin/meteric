@@ -6,11 +6,15 @@ namespace Meteric\Models;
 
 use Brick\Money\Money;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+use Illuminate\Support\Facades\DB;
 use Meteric\Support\Models;
+use Meteric\Support\Pg;
 
 /**
  * One allowed value of a product option, with its own Price (recurring + setup,
- * possibly tiered). For quantity/toggle options there is a single value.
+ * possibly tiered). For quantity/toggle options there is a single value. Its
+ * term prices price it explicitly on other intervals; see priceFor().
  *
  * @property string $value
  * @property ?string $label
@@ -53,10 +57,49 @@ class ProductOptionValue extends MetericModel
         return $this->belongsTo(Models::for(Price::class), 'price_id');
     }
 
+    /** @return BelongsToMany<Price, $this> */
+    public function termPrices(): BelongsToMany
+    {
+        return $this->belongsToMany(Models::for(Price::class), Pg::table('option_value_prices'), 'value_id', 'price_id');
+    }
+
+    /**
+     * The price this value bills on $term: its term price for the term's
+     * interval and currency when it has one, else its base price, which
+     * Price::amountForTerm() scales to the term.
+     */
+    public function priceFor(?Price $term): ?Price
+    {
+        if ($term === null || ! $term->isRecurring()) {
+            return $this->price;
+        }
+
+        return $this->termPrices->first(fn (Price $p): bool => $p->currency === $term->currency
+            && $p->interval === $term->interval
+            && ($p->interval_count ?? 1) === ($term->interval_count ?? 1)) ?? $this->price;
+    }
+
+    /** Price this value explicitly on $price's interval, replacing the term price it had there. */
+    public function setTermPrice(Price $price): void
+    {
+        DB::transaction(function () use ($price): void {
+            $replaced = $this->termPrices()
+                ->where('currency', $price->currency)
+                ->where('interval', $price->interval?->value)
+                ->where('interval_count', $price->interval_count ?? 1)
+                ->pluck('id');
+
+            $this->termPrices()->detach($replaced->all());
+            $this->termPrices()->attach($price->id);
+        });
+
+        $this->unsetRelation('termPrices');
+    }
+
     /** Charge for this value at a quantity, per period of $term when given (free when it has no price). */
     public function amountFor(float $qty = 1, ?Price $term = null): ?Money
     {
-        return $this->price?->amountForTerm($qty, $term);
+        return $this->priceFor($term)?->amountForTerm($qty, $term);
     }
 
     /**
@@ -69,7 +112,7 @@ class ProductOptionValue extends MetericModel
      */
     public function toDisplay(float $qty = 1, ?Price $term = null): array
     {
-        $price = $this->price;
+        $price = $this->priceFor($term);
         $amount = $this->amountFor($qty, $term);
         $ratio = $price?->termRatio($term);
 

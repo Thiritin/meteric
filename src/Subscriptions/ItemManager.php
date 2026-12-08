@@ -237,7 +237,7 @@ final class ItemManager
 
         return $this->setOption(
             $item, $option->key, $value->value, $option->type->value,
-            $value->price, $qty, $at, $option->min_qty, $option->max_qty, $value->label ?? $value->value, $downgrade,
+            $value->priceFor($item->price), $qty, $at, $option->min_qty, $option->max_qty, $value->label ?? $value->value, $downgrade,
         );
     }
 
