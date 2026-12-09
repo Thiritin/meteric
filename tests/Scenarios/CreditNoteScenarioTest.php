@@ -187,3 +187,12 @@ it('brings a past due subscription back once nothing it billed is overdue', func
     expect($april->fresh()->state)->toBe(InvoiceState::Paid)
         ->and($subscription->fresh()->state)->toBe(SubscriptionState::Active);
 });
+
+it('refuses to void an invoice that has a credit note', function () {
+    [, $invoice] = creditNoteScenarioServerM();
+    Meteric::creditNote($invoice, Money::ofMinor(400, 'EUR'), 'Outage');
+
+    // Voiding would bill the 3000 again while the 400 note stands.
+    expect(fn () => Meteric::voidInvoice($invoice->fresh()))->toThrow(LogicException::class)
+        ->and($invoice->fresh()->state)->toBe(InvoiceState::Open);
+});

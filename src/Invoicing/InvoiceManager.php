@@ -518,8 +518,10 @@ final class InvoiceManager
     /**
      * Void (cancel) an issued, unpaid invoice: an invoice made in error, before
      * any money moved. Refuses if a payment was ever allocated to it, reversed
-     * or not (issue a credit note instead). Routes through the driver, which may
-     * void a draft/remote record or refuse (lexoffice forbids voiding a finalized
+     * or not (issue a credit note instead), and if a non-void credit note
+     * answers it, since voiding would bill the full amount again while the note
+     * stands. Routes through the driver, which may void a draft/remote record or
+     * refuse (an external accounting system may forbid voiding a finalized
      * document).
      *
      * Each charge this invoice's lines referenced returns to the billable pool
@@ -543,6 +545,10 @@ final class InvoiceManager
 
         if ($paid > 0 || Models::query(PaymentAllocation::class)->where('invoice_id', $invoice->id)->exists()) {
             throw new \LogicException('Cannot void an invoice with payments. Issue a credit note instead.');
+        }
+
+        if ($invoice->creditNotes()->where('state', '!=', CreditState::Void->value)->exists()) {
+            throw new \LogicException('Cannot void an invoice with a credit note. Credit the rest instead.');
         }
 
         // If the driver throws (e.g. lexoffice refusing a finalized document),

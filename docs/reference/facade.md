@@ -312,8 +312,8 @@ reopens what the invoice owes by the amount sent back. See
 
 #### `voidInvoice(Invoice $invoice, bool $voidCharges = false): Invoice`
 
-Void an unpaid invoice. Refuses once any payment exists; correct a paid or
-finalized invoice with a credit note instead. Returns each referenced charge to
+Void an unpaid invoice. Refuses once any payment or a non-void credit note
+exists; correct a paid or finalized invoice with a credit note instead. Returns each referenced charge to
 `pending` unless it still has a line on another non-void invoice, or is settled
 or soft-deleted.
 

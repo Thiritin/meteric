@@ -609,6 +609,10 @@ refuses it too**, so a migration, a seeder or a console session that moves a set
 invoice to `void` in one statement is rejected rather than leaving a payment
 allocated to a document that officially never existed.
 
+An invoice with a non-void credit note is refused as well (`LogicException`):
+voiding would put the full amount back up for billing while the note still
+stands. Credit the rest instead.
+
 ```php
 Meteric::voidInvoice($invoice);                     // charges return to pending, the next run re-bills them
 Meteric::voidInvoice($invoice, voidCharges: true);  // charges are voided with the document, nothing re-bills
