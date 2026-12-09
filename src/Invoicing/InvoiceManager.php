@@ -11,7 +11,6 @@ use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Meteric\Contracts\Clock;
 use Meteric\Contracts\InvoiceDraftAdjuster;
@@ -69,9 +68,17 @@ final class InvoiceManager
      * Add a one-off custom charge to an account. It accrues as `pending`, so the
      * next billing run (or invoicePending) bills it on the account's invoice. For
      * a standalone document right now, build one with createInvoice instead.
+     *
+     * A negative amount is accepted only as a LineKind::Discount.
+     *
+     * @throws \InvalidArgumentException
      */
     public function charge(BillingAccount $account, Money $amount, string $title, ?string $group = null, ?string $description = null, LineKind $kind = LineKind::OneOff): Charge
     {
+        if ($amount->isNegative() && $kind !== LineKind::Discount) {
+            throw new \InvalidArgumentException('meteric: only a discount charge may be negative.');
+        }
+
         return Models::query(Charge::class)->create([
             'account_id' => $account->id,
             'origin_type' => 'manual',
@@ -680,6 +687,10 @@ final class InvoiceManager
             throw new \LogicException('Only a draft invoice can be finalized.');
         }
 
+        if ($draft->total_minor < 0) {
+            throw new \LogicException('meteric: invoice '.$draft->id.' totals below zero; issue a credit note to give money back.');
+        }
+
         // Driver call is the failure boundary. If it throws, nothing below runs.
         $this->driver->finalize($draft);
 
@@ -873,23 +884,12 @@ final class InvoiceManager
         }
 
         // The application's last word on what goes on this document, before the
-        // driver sees it. Above the net-credit guard, because what it adds is
-        // usually a credit and the guard has to weigh the document as it will
-        // actually be issued.
-        $charges = $this->adjusted($account, $currency, $charges);
+        // driver sees it. Above the weighing, because what it adds is usually a
+        // discount and has to be weighed against the document as issued.
+        $pendingIds = $charges->pluck('id')->flip();
+        $charges = $this->billable($this->adjusted($account, $currency, $charges), $pendingIds);
 
-        // An invoice is never negative. If pending credits outweigh the charges,
-        // hold everything: the credit lines stay pending and reduce a later
-        // invoice once new charges land. A refund (money back) is a credit note,
-        // not a negative invoice. Log it so a net-credit account is not silently
-        // stuck with no invoice and no refund.
-        if ((int) $charges->sum('amount_minor') < 0) {
-            Log::warning('meteric: account net-credit holds invoicing; no invoice issued', [
-                'account_id' => $account->id,
-                'currency' => $currency,
-                'net_minor' => (int) $charges->sum('amount_minor'),
-            ]);
-
+        if ($charges === null) {
             return null;
         }
 
@@ -914,6 +914,53 @@ final class InvoiceManager
         InvoiceIssued::dispatch($invoice);
 
         return $invoice;
+    }
+
+    /**
+     * The part of the pool this invoice bills without going negative.
+     *
+     * Each line group is weighed on its own, so one group's discount never
+     * holds another's charges: a group netting zero or more is billed, one
+     * netting below zero stays pending whole. Standalone negative lines then
+     * offset what is billed. The adjuster's come first and are capped at what
+     * is left, because they were written for this document; a pending one that
+     * does not fit whole waits for a later invoice rather than being split.
+     *
+     * @param  Collection<int, Charge>  $charges
+     * @param  Collection<string, int>  $pendingIds  pending before the adjuster ran
+     * @return Collection<int, Charge>|null null when no group is left to bill
+     */
+    private function billable(Collection $charges, Collection $pendingIds): ?Collection
+    {
+        $group = fn (Charge $c): string => (string) ($c->line_group ?: 'charge:'.$c->id);
+        $standalone = fn (Charge $c): bool => ($c->line_group ?? '') === '' && $c->amount_minor < 0;
+
+        $nets = $charges->reject($standalone)->groupBy($group)->map(fn (Collection $g): int => (int) $g->sum('amount_minor'));
+        $keep = $charges->filter(fn (Charge $c): bool => ! $standalone($c) && $nets[$group($c)] >= 0);
+
+        if ($keep->isEmpty()) {
+            return null;
+        }
+
+        $left = (int) $keep->sum('amount_minor');
+        $offsets = $charges->filter($standalone)->sortBy(fn (Charge $c): int => $pendingIds->has($c->id) ? 1 : 0);
+
+        foreach ($offsets as $charge) {
+            if (-$charge->amount_minor > $left) {
+                if ($pendingIds->has($charge->id)) {
+                    continue;
+                }
+
+                $charge->forceFill(['amount_minor' => -$left, 'quantity' => 1, 'unit_minor' => $charge->unit_minor === null ? null : -$left])->save();
+            }
+
+            $left += $charge->amount_minor;
+            $keep->push($charge);
+        }
+
+        $ids = $keep->keyBy('id');
+
+        return $charges->filter(fn (Charge $c): bool => $ids->has($c->id))->values();
     }
 
     /**

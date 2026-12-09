@@ -134,7 +134,12 @@ final class Meteric
         return Currencies::configured();
     }
 
-    /** Add a one-off custom charge to an account's pending pool. */
+    /**
+     * Add a one-off custom charge to an account's pending pool. A negative
+     * amount is accepted only as a LineKind::Discount.
+     *
+     * @throws \InvalidArgumentException
+     */
     public function charge(BillingAccount $account, Money $amount, string $title, ?string $group = null, ?string $description = null, LineKind $kind = LineKind::OneOff): Charge
     {
         return $this->invoices->charge($account, $amount, $title, $group, $description, $kind);

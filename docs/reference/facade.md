@@ -234,12 +234,15 @@ Start a read-only quote for checkout rendering. Nothing is persisted. See
 
 Add a one-off custom charge to an account; it accrues as `pending` and the next
 billing run bills it. For a standalone document now, use `createInvoice`.
+Throws `InvalidArgumentException` on a negative amount unless `$kind` is
+`LineKind::Discount`.
 
 #### `invoicePending(BillingAccount $account, ?string $currency = null, bool $force = false): ?Invoice`
 
 Collect an account's pending charges in one currency and issue them via the
-bound driver. Returns the invoice, or `null` when nothing is pending. Currency
-defaults to the account's. A collective account returns `null` until its
+bound driver. Returns the invoice, or `null` when nothing is pending or nothing
+positive is left to bill. A discount that does not fit whole stays pending for a
+later invoice. Currency defaults to the account's. A collective account returns `null` until its
 collection date; `force: true` bills it now.
 
 #### `invoiceAllPending(BillingAccount $account, bool $force = false): array`
@@ -348,7 +351,8 @@ draft, keeping each line's `charge_id`. No charge is duplicated.
 #### `finalizeInvoice(Invoice $draft): Invoice`
 
 Send a draft's current lines through the driver, set the due date, flip to
-`open`, and fire `InvoiceIssued`. Throws on a non-draft.
+`open`, and fire `InvoiceIssued`. Throws `LogicException` on a non-draft or a
+draft whose total is below zero.
 
 #### `markOverdue(?CarbonImmutable $at = null): int`
 

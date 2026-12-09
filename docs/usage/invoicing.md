@@ -28,7 +28,9 @@ Meteric::charge($account, Money::ofMinor(5000, 'EUR'), 'Setup fee', group: 'Serv
 
 `charge(BillingAccount $account, Money $amount, string $title, ?string $group = null, ?string $description = null, LineKind $kind = LineKind::OneOff): Charge`
 creates the charge in `pending`. Off-cycle, `Meteric::invoicePending($account)`
-issues an account's pending charges immediately.
+issues an account's pending charges immediately. A negative amount is accepted
+only with `kind: LineKind::Discount` and throws `InvalidArgumentException`
+otherwise: money back to a customer is a credit note.
 
 ### Manually (build it now)
 
@@ -133,6 +135,7 @@ window on those.
 ```php
 use Illuminate\Support\Collection;
 use Meteric\Contracts\InvoiceDraftAdjuster;
+use Meteric\Enums\LineKind;
 use Meteric\Facades\Meteric;
 use Meteric\Models\BillingAccount;
 
@@ -144,7 +147,7 @@ class GoodwillAdjuster implements InvoiceDraftAdjuster
         $goodwill = min($this->balanceOf($account), $owed);
 
         return $goodwill > 0
-            ? [Meteric::charge($account, Money::ofMinor(-$goodwill, $currency), 'Goodwill')]
+            ? [Meteric::charge($account, Money::ofMinor(-$goodwill, $currency), 'Goodwill', kind: LineKind::Discount)]
             : [];
     }
 }
@@ -179,10 +182,11 @@ claim in one currency. The read-back is also why an adjuster may hand over the
 model it just created: a column with a database default is null on the instance
 that wrote it.
 
-**What it adds is weighed by the net-credit guard.** An adjustment larger than
-what is being billed holds the invoice rather than issuing a negative one, and
-the charges all stay pending, exactly as an account whose pending credits
-outweigh its charges does.
+**A discount it adds is capped at what is billed.** An adjustment larger than
+the rest of the document is reduced so the invoice bills to zero; the charge row
+itself is saved with the capped amount. See
+[How charges and invoices relate](#how-charges-and-invoices-relate) for how the
+rest of the pool is weighed.
 
 ## Editing a draft
 
@@ -287,7 +291,8 @@ $invoice = Meteric::finalizeInvoice($draft);
 current lines through the driver, sets the due date from
 `meteric.invoice.net_days`, flips the invoice to `open`, and fires `InvoiceIssued`.
 `recordPayment` and `markOverdue` apply from here. A driver failure leaves the
-draft untouched.
+draft untouched. A draft whose total is below zero throws `LogicException` and
+stays a draft.
 
 ## Line order
 
@@ -772,9 +777,13 @@ Two facts follow from the charge being the source of truth:
 - The charge stays `pending` if the driver throws. An accounting outage loses no
   revenue; the next run reuses a deterministic batch key and retries the same
   charges, so a partial failure does not create a second invoice.
-- An invoice total never goes negative. Credits ride as itemized negative lines,
-  each carrying the product name of what it credits, offsetting the positive charges
-  down to zero and no further. If pending credits outweigh the charges,
-  `invoicePending` issues nothing and returns `null`; the credit lines stay `pending`
-  and reduce a later invoice. Money back to a customer is a credit note, not a
-  negative invoice.
+- An invoice total never goes negative, and a positive charge is never held back
+  by a negative one. Each line group is weighed on its own: charges sharing a
+  `line_group` are one group, a charge without one is its own. A group netting
+  zero or more is billed; a group whose discounts outweigh its charges stays
+  pending whole. Standalone negative lines then offset what is billed. An
+  adjuster's discount is capped so the invoice bills to zero. A pending one that
+  does not fit whole stays `pending` for a later invoice rather than being split,
+  so it is applied in full once enough is billed. When no group is left to bill,
+  `invoicePending` issues nothing and returns `null`. Money back to a customer is
+  a credit note, not a negative invoice.

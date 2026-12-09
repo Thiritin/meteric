@@ -6,6 +6,7 @@ use Brick\Money\Money;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Collection;
 use Meteric\Contracts\InvoiceDraftAdjuster;
+use Meteric\Enums\LineKind;
 use Meteric\Facades\Meteric;
 use Meteric\Invoicing\InvoiceManager;
 use Meteric\Models\BillingAccount;
@@ -53,7 +54,7 @@ it('bills a charge the adjuster adds on the same document', function () {
     $account = adjusterAccount();
 
     adjuster(fn (BillingAccount $a, string $currency, Collection $charges): array => [
-        Meteric::charge($a, Money::ofMinor(-2000, $currency), 'Goodwill'),
+        Meteric::charge($a, Money::ofMinor(-2000, $currency), 'Goodwill', kind: LineKind::Discount),
     ]);
 
     Meteric::charge($account, Money::ofMinor(5000, 'EUR'), 'Webspace');
@@ -83,17 +84,20 @@ it('sees what is about to be billed', function () {
     expect($seen)->toBe(['EUR', 6500, 2]);
 });
 
-it('holds the invoice when what the adjuster added outweighs the charges', function () {
+it('caps what the adjuster added so the invoice bills to zero', function () {
     $account = adjusterAccount();
 
     adjuster(fn (BillingAccount $a, string $currency, Collection $charges): array => [
-        Meteric::charge($a, Money::ofMinor(-9000, $currency), 'Goodwill'),
+        Meteric::charge($a, Money::ofMinor(-9000, $currency), 'Goodwill', kind: LineKind::Discount),
     ]);
 
     Meteric::charge($account, Money::ofMinor(5000, 'EUR'), 'Webspace');
 
-    expect(Meteric::invoicePending($account))->toBeNull()
-        ->and(Charge::query()->pending()->count())->toBe(2);
+    $invoice = Meteric::invoicePending($account);
+
+    expect($invoice->total_minor)->toBe(0)
+        ->and($invoice->lines()->where('title', 'Goodwill')->value('amount_minor'))->toBe(-5000)
+        ->and(Charge::query()->pending()->count())->toBe(0);
 });
 
 it('refuses a charge that belongs to another account', function () {
@@ -101,7 +105,7 @@ it('refuses a charge that belongs to another account', function () {
     $other = BillingAccount::create(['owner_type' => 'user', 'owner_id' => '2', 'currency' => 'EUR']);
 
     adjuster(fn (BillingAccount $a, string $currency, Collection $charges): array => [
-        Meteric::charge($other, Money::ofMinor(-1000, $currency), 'Somebody else'),
+        Meteric::charge($other, Money::ofMinor(-1000, $currency), 'Somebody else', kind: LineKind::Discount),
     ]);
 
     Meteric::charge($account, Money::ofMinor(5000, 'EUR'), 'Webspace');
@@ -113,7 +117,7 @@ it('refuses a charge in another currency', function () {
     $account = adjusterAccount();
 
     adjuster(fn (BillingAccount $a, string $currency, Collection $charges): array => [
-        Meteric::charge($a, Money::ofMinor(-1000, 'USD'), 'Wrong currency'),
+        Meteric::charge($a, Money::ofMinor(-1000, 'USD'), 'Wrong currency', kind: LineKind::Discount),
     ]);
 
     Meteric::charge($account, Money::ofMinor(5000, 'EUR'), 'Webspace');

@@ -94,7 +94,7 @@ account pays no VAT, so gross equals net unless the row says otherwise.
 | Reversal and return fee | Any | The invoice reopens, the claim stands, a payment reverses once, and a return fee is a new one-off invoice. | `tests/Scenarios/PaymentScenarioTest.php` |
 | Credit notes | Single amount or per line | Net plus the tax that was charged, per line at each line's own rate, never above the invoice. | `tests/Scenarios/CreditNoteScenarioTest.php` |
 | Void | With or without voiding charges | Charges go back to pending for re-billing, or are written off. | `tests/Scenarios/CreditNoteScenarioTest.php` |
-| Manual invoice and charge | Any | A typed draft prices quantity, gross entry and discounts, rounding once per line; a custom charge rides the next invoice. | `tests/Scenarios/ManualInvoiceScenarioTest.php` |
+| Manual invoice and charge | Any | A typed draft prices quantity, gross entry and discounts, rounding once per line; a custom charge rides the next invoice. A discount that does not fit waits for the next invoice without holding the charges, an adjuster's discount is capped at zero, and a negative charge or invoice is refused. | `tests/Scenarios/ManualInvoiceScenarioTest.php` |
 | Schedule and split | Immediate or collective, pooled or per subscription | The schedule decides when pending charges become a document, the split how many. | `tests/Scenarios/CollectiveScenarioTest.php` |
 | Consolidated billing | Payer with child accounts | One invoice for the payer's subtree, taxed on the payer's profile. | `tests/Scenarios/CollectiveScenarioTest.php` |
 | Tax | DE, other EU consumer, EU business, non-EU, exempt | Destination rate, reverse charge with a VAT id, zero outside the EU, frozen on the invoice. | `tests/Scenarios/TaxScenarioTest.php` |

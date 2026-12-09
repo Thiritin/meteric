@@ -4,13 +4,18 @@ declare(strict_types=1);
 
 use Brick\Money\Money;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Event;
+use Meteric\Contracts\InvoiceDraftAdjuster;
 use Meteric\Enums\ChargeState;
 use Meteric\Enums\InvoiceState;
 use Meteric\Enums\LineKind;
 use Meteric\Events\InvoiceIssued;
 use Meteric\Facades\Meteric;
+use Meteric\Invoicing\InvoiceManager;
 use Meteric\Invoicing\ManualLine;
+use Meteric\Models\BillingAccount;
+use Meteric\Models\Charge;
 use Meteric\Tests\Scenarios\Story;
 
 uses(RefreshDatabase::class);
@@ -95,4 +100,63 @@ it('re-issues a wrong invoice from a copy without billing anything twice', funct
     Meteric::recordPayment($fixed, Money::ofMinor(1428, 'EUR'), 'transfer-1');
 
     expect($fixed->billedCharges()->pluck('state')->unique()->values()->all())->toBe([ChargeState::Settled]);
+});
+
+it('bills the charges and keeps a discount that does not fit for the next invoice', function () {
+    Story::at('2026-03-10 12:00');
+    $acme = Story::acme();
+    Meteric::subscribe()->account($acme)->add(Story::plan('Server S', 1000))->create();
+    $goodwill = Meteric::charge($acme, Money::ofMinor(-1500, 'EUR'), 'Goodwill', kind: LineKind::Discount);
+    Meteric::charge($acme, Money::ofMinor(200, 'EUR'), 'Extra IPv4');
+
+    // 1000 + 200 = 1200 billed; the 1500 discount does not fit whole and waits.
+    $march = Meteric::invoicePending($acme);
+
+    expect(Story::lines($march))->toEqualCanonicalizing([['Server S', 'recurring', 1000], ['Extra IPv4', 'one_off', 200]])
+        ->and($march->total_minor)->toBe(1200)
+        ->and($goodwill->fresh()->state)->toBe(ChargeState::Pending);
+
+    // 2000 setup less the waiting 1500 discount is 500.
+    Meteric::charge($acme, Money::ofMinor(2000, 'EUR'), 'Server setup');
+    $april = Meteric::invoicePending($acme);
+
+    expect(Story::lines($april))->toBe([['Goodwill', 'discount', -1500], ['Server setup', 'one_off', 2000]])
+        ->and($april->total_minor)->toBe(500);
+});
+
+it('caps a discount the adjuster adds so the invoice bills to zero', function () {
+    app()->singleton(InvoiceDraftAdjuster::class, fn (): InvoiceDraftAdjuster => new class implements InvoiceDraftAdjuster
+    {
+        public function adjust(BillingAccount $account, string $currency, Collection $charges): iterable
+        {
+            return [Meteric::charge($account, Money::ofMinor(-3000, $currency), 'Goodwill', kind: LineKind::Discount)];
+        }
+    });
+    app()->forgetInstance(InvoiceManager::class);
+    app()->forgetInstance(\Meteric\Meteric::class);
+    Meteric::clearResolvedInstances();
+
+    Story::at('2026-03-10 12:00');
+    $acme = Story::acme();
+    Meteric::charge($acme, Money::ofMinor(1200, 'EUR'), 'Server setup');
+
+    // 3000 off a 1200 invoice is capped at 1200.
+    $invoice = Meteric::invoicePending($acme);
+
+    expect(Story::lines($invoice))->toBe([['Server setup', 'one_off', 1200], ['Goodwill', 'discount', -1200]])
+        ->and($invoice->total_minor)->toBe(0)
+        ->and(Charge::query()->pending()->count())->toBe(0);
+});
+
+it('refuses a negative invoice', function () {
+    Story::at('2026-03-10 12:00');
+    $acme = Story::acme();
+
+    expect(fn () => Meteric::charge($acme, Money::ofMinor(-500, 'EUR'), 'Refund'))->toThrow(InvalidArgumentException::class);
+
+    $draft = Meteric::createInvoice($acme);
+    Meteric::addLine($draft, 'Loyalty discount', Money::ofMinor(-500, 'EUR'), kind: LineKind::Discount);
+
+    expect(fn () => Meteric::finalizeInvoice($draft->fresh()))->toThrow(LogicException::class)
+        ->and($draft->fresh()->state)->toBe(InvoiceState::Draft);
 });
