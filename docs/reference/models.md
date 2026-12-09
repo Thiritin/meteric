@@ -103,8 +103,8 @@ can have a parent for consolidated billing.
 
 `meteric_invoices`: an immutable billing document.
 
-- **Columns:** `account_id`, `number`, `driver`, `state`, `currency`, `subtotal_minor`, `tax_minor`, `total_minor`, `paid_minor`, `due_at`, `paid_at`.
-- **State:** `draft` (editable) -> `open` -> `paid` / `partially_paid` / `void`.
+- **Columns:** `account_id`, `number`, `driver`, `state`, `currency`, `subtotal_minor`, `tax_minor`, `total_minor`, `paid_minor`, `issued_at`, `due_at`, `overdue_at`, `paid_at`, `tax_profile` (the account's profile when its lines were priced; read it with `taxProfile()` / `taxContext()`), `metadata`.
+- **State:** `draft` (editable) -> `open` -> `paid` / `partially_paid` / `void` / `uncollectible`.
 - **Relationships:** `account()`, `lines()`, `creditNotes()`, `payments()`.
 - **Derived:** `billedCharges(): Collection` and `billedSubscriptions(): Collection` resolve through the lines (`invoice_lines.charge_id`). The old `charges()` / `subscriptions()` names still work but are deprecated.
 - **Helpers:**
@@ -115,7 +115,7 @@ can have a parent for consolidated billing.
 
 `meteric_invoice_lines`: one line of an invoice, with its own service period.
 
-- **Columns:** `invoice_id`, `charge_id` (null for manual lines), `parent_id` (self-FK for a sub-line), `kind`, `title`, `group`, `line_group`, `description`, `unit`, `quantity`, `unit_minor`, `unit_rate`, `amount_minor`, `tax_rate`, `tax_minor`, `currency`, `covers` (Period), `metadata`, `sort`.
+- **Columns:** `invoice_id`, `charge_id` (null for manual lines), `parent_id` (self-FK for a sub-line), `kind`, `title`, `group`, `line_group`, `description`, `unit`, `quantity`, `unit_minor`, `unit_rate`, `amount_minor`, `tax_rate`, `tax_minor`, `tax_label` (the resolver's label, such as `VAT 19% (DE)` or `Reverse charge (Art. 196 VAT Directive)`), `currency`, `covers` (Period), `metadata`, `sort`.
 - **Relationships:** `invoice()`, `charge()`, `parent()`, `children()` (sub-lines, ordered by `sort`).
 - **Hierarchy:** a parent line's `amount_minor` is its own only; child lines carry theirs. Invoice totals sum every row.
 - **Helpers:**

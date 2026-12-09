@@ -137,7 +137,8 @@ Trader fields are optional: omit them to get a plain valid/invalid result. The
 own VAT id once and omit it per call; a per-call `requester` overrides it. The
 endpoint is `config('meteric.tax.vies_base_url')` (the EU VIES REST API by
 default). Tax computation does not depend on this call; it is for the warning and
-the record.
+the record. The host writes `b2b` and `vat_id` to the account's `tax_profile` once
+it accepts the id, and that is what an invoice is taxed on.
 
 ## Keeping EU rates current
 
@@ -165,7 +166,7 @@ Schedule::command('meteric:vat-sync')->weekly();
 |----------------------|-----------|
 | `database` (default) | Multi-jurisdiction registrations + rate table, EU via ibericode + VIES. |
 | `ibericode` | Live EU-only rates plus VIES, no rate table. |
-| `eu_vat` | Static offline EU rates. Good for tests with no network. |
+| `eu_vat` | Static offline EU rates. Good for tests with no network. An EU consumer pays the destination's rate (`VAT 20% (FR)`), a business in another EU country with a VAT id on its profile is reverse-charged without a VIES call, and a buyer outside the EU pays nothing (`Non-EU, no VAT`). |
 | `flat` | One flat rate (`METERIC_TAX_FLAT_RATE`). |
 | `null` | No tax. |
 
@@ -176,7 +177,10 @@ responsibility; the engine makes it manageable.
 ## Passing tax context
 
 The resolver needs to know where the customer is. A `BillingAccount` carries a
-`tax_profile`, and `taxContext()` turns it into a `TaxContext`:
+`tax_profile`, and `taxContext()` turns it into a `TaxContext`. It reads
+`country`, `merchant_country`, `b2b`, `vat_id`, `tax_exempt` and
+`tax_exempt_reason`; the account's `buyer_type` is contract law and enters no
+tax decision.
 
 ```php
 $context = $account->taxContext();
