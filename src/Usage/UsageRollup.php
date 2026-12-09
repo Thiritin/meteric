@@ -82,6 +82,7 @@ final class UsageRollup
                 $amount = $rated['amount'];
                 $charge = Charge::pendingForItem($item, [
                     'dimension_id' => $dimension->id,
+                    'title' => $item->lineTitle($dimension->product),
                     'kind' => LineKind::Usage,
                     'billing_mode' => BillingMode::InArrears,
                     'description' => sprintf("%s: %s %s\n%s", ucfirst($dimension->key), $this->trim($used), $dimension->unit, $period->label()),
@@ -153,6 +154,7 @@ final class UsageRollup
 
         $charge = Charge::pendingForItem($item, [
             'dimension_id' => $dimension->id,
+            'title' => $item->lineTitle($dimension->product),
             'kind' => LineKind::Usage,
             'billing_mode' => BillingMode::InArrears,
             'description' => sprintf("%s: %s %s\n%s", ucfirst($dimension->key), $this->trim($used), $dimension->unit, $period->label()),

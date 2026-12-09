@@ -138,8 +138,26 @@ it('moves a postpaid hourly Server S to Server M at once, whatever the policy', 
     'discard postpaid' => [UpgradePolicy::Discard],
 ]);
 
-it('titles the hours run before a postpaid upgrade with Server S')
-    ->todo(note: 'UsageRollup titles every usage line with the item\'s current product, so pre-change hours read Server M.');
+it('titles the hours run before a postpaid upgrade with Server S', function () {
+    Story::at('2026-04-01');
+    $acme = Story::acme();
+    $serverS = upgradeHourly('Server S', '0.020000');
+    $serverM = upgradeHourly('Server M', '0.040000');
+    $sub = Meteric::subscribe()->account($acme)->add($serverS)->create();
+    $item = $sub->items->first();
+    $item->forceFill(['label' => 'vps01'])->save();
+
+    Meteric::recordUsage($item, 'hours', 360, Story::at('2026-04-15'), key: 'before');
+    $item = Meteric::changePlan($item, $serverM, upgrade: UpgradePolicy::Prorate, at: Story::at('2026-04-16'));
+    Meteric::recordUsage($item, 'hours', 360, Story::at('2026-04-30'), key: 'after');
+    Meteric::rollupUsage($item, new Period(CarbonImmutable::parse('2026-04-01Z'), Story::at('2026-05-01')));
+
+    // 360 h x 0.02 = 7.20 under Server S, 360 h x 0.04 = 14.40 under Server M.
+    expect(Story::lines(Meteric::invoicePending($acme)))->toBe([
+        ['Server S - vps01', 'usage', 720],
+        ['Server M - vps01', 'usage', 1440],
+    ]);
+});
 
 it('changes a postpaid Server S plan mid-period, billing each price for the half it ran', function (int $from, int $to) {
     // April has 30 days; the change on Apr 16 splits it 15 and 15.

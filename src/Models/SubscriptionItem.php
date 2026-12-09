@@ -148,11 +148,11 @@ class SubscriptionItem extends MetericModel
     }
 
     /** Invoice line title: "Product - label" (e.g. "VPS XL - vps12345.example"), or just the product name. */
-    public function lineTitle(): string
+    public function lineTitle(?Product $product = null): string
     {
-        return $this->label !== null
-            ? $this->product->name.' - '.$this->label
-            : $this->product->name;
+        $name = ($product ?? $this->product)->name;
+
+        return $this->label !== null ? $name.' - '.$this->label : $name;
     }
 
     /** Effective billing mode (item override → price → in-advance default). */

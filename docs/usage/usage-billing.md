@@ -140,7 +140,9 @@ $charges = Meteric::rollupUsage($item, $period);
    window was already billed for that dimension, it bills only what the new
    records add (see [Late usage](#late-usage)), never the window twice.
 4. Creates one in-arrears `Charge` per dimension for the overage (allowance
-   subtracted, cap applied) and stamps the records with the charge id.
+   subtracted, cap applied) and stamps the records with the charge id. The line
+   is titled with the product the dimension belongs to, so hours run before a
+   plan change keep the old plan's name.
 
 It returns the charges it created. The reservation is the same GiST-guarded
 mechanism that makes [renewal](/usage/subscriptions#renew) idempotent, so a

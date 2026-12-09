@@ -64,7 +64,7 @@ account pays no VAT, so gross equals net unless the row says otherwise.
 | Upgrade | Prepaid, Defer | Nothing now; the renewal bills the new plan. A pending change can be withdrawn. | `tests/Scenarios/UpgradeScenarioTest.php` |
 | Upgrade | Prepaid, Discard | Nothing now; the item moves at once and the renewal bills the new plan. | `tests/Scenarios/UpgradeScenarioTest.php` |
 | Upgrade or downgrade | Postpaid flat | The old price is billed at the change for the part already run, the new price for the rest at the period end. | `tests/Scenarios/UpgradeScenarioTest.php` |
-| Upgrade | Postpaid hourly, every policy | The price swaps at once; usage before the change bills at the old rate. | `tests/Scenarios/UpgradeScenarioTest.php` |
+| Upgrade | Postpaid hourly, every policy | The price swaps at once; usage before the change bills at the old rate under the old plan's name. | `tests/Scenarios/UpgradeScenarioTest.php` |
 | Downgrade | Prepaid, Defer or Discard | Nothing comes back; the renewal bills the cheaper plan. | `tests/Scenarios/DowngradeScenarioTest.php` |
 | Downgrade | Prepaid, Credit | The unused difference is a credit line on the next invoice. | `tests/Scenarios/DowngradeScenarioTest.php` |
 | Downgrade | Prepaid, Refund | A credit note for the unused difference, or a pending credit when nothing is invoiced yet. | `tests/Scenarios/DowngradeScenarioTest.php` |
@@ -108,7 +108,6 @@ These stories are written and marked `todo` until meteric covers them.
 |-----|------|
 | A prepaid trial never bills the period from the trial end to the first renewal, and the subscription stays trialing. | `tests/Scenarios/RenewalScenarioTest.php`, `tests/Scenarios/CheckoutScenarioTest.php` |
 | `payOrder()` invoices every pending charge of the account, so a charge unrelated to the order lands on its invoice. | `tests/Scenarios/CheckoutScenarioTest.php` |
-| Usage run before a plan change is titled with the new plan's name. | `tests/Scenarios/UpgradeScenarioTest.php` |
 
 ## Keeping this page current
 
