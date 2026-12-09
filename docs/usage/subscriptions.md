@@ -214,7 +214,8 @@ previewRebase(SubscriptionItem $item, CarbonImmutable $newEnd, ?CarbonImmutable 
 Moving an item to another term mid-period is a different operation:
 `rebasePeriod()` moves an end and charges the span at the item's own rate,
 while [`switchTerm()`](/usage/plan-changes#term-changes) settles the running
-period and opens a new one on the new price's term.
+period and opens a new one on the new price's term. A postpaid item switched
+mid-period is billed now for the part that ran, and the new term at its end.
 
 ## Cancel
 
@@ -232,7 +233,8 @@ Meteric::cancel($subscription, CarbonImmutable::parse('2026-12-01'));
 ```
 
 Cancellation does not refund. A [postpaid](/usage/products-and-prices#billing-mode)
-item is billed for the part of the period it ran up to the cancel. A prepaid item
+item is billed for the part of the period it ran up to the cancel, and under
+`now` a fixed discount takes only its share of that part. A prepaid item
 whose scheduled cancel falls inside its next period is billed for that period only
 up to the cancel date, as one `Prorated` line, and the cancellation then ends it.
 

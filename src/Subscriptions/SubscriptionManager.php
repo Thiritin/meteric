@@ -14,6 +14,7 @@ use Meteric\Anchoring\PeriodPlanner;
 use Meteric\Anchoring\PlannedPeriod;
 use Meteric\Charges\ChargeAccruer;
 use Meteric\Contracts\Clock;
+use Meteric\Contracts\TaxResolver;
 use Meteric\Enums\BillingMode;
 use Meteric\Enums\ChargeReason;
 use Meteric\Enums\ChargeState;
@@ -474,6 +475,8 @@ final class SubscriptionManager
             return $item;
         }
 
+        // As meteric:run does, the elapsed period's usage is billed with it.
+        $this->usage->rollup($item, $item->current_period);
         $this->renew($item->subscription, $at);
 
         return $item->refresh();
@@ -508,7 +511,7 @@ final class SubscriptionManager
                     if ($period !== null && $period->start->lessThan($when)) {
                         $this->usage->rollup($item, new Period($period->start, $when->min($period->end)));
                     }
-                    $this->accruer->settle($item, $when);
+                    $this->accruer->settle($item, $when, closes: true);
                 }
                 $sub->items()->update(['state' => ItemState::Canceled->value, 'ends_at' => $when]);
                 $sub->forceFill(['state' => SubscriptionState::Canceled, 'canceled_at' => $when, 'metadata' => $metadata])->save();
@@ -886,8 +889,10 @@ final class SubscriptionManager
         $oldName = $item->price->product->name ?? 'plan';
 
         return DB::transaction(function () use ($item, $newPrice, $at, $preview, $oldName, $downgrade): SubscriptionItem {
-            $this->usage->rollup($item, $preview->closing);
-            $this->accruer->settle($item, $at, ChargeReason::Change);
+            if ($preview->closing !== null) {
+                $this->usage->rollup($item, $preview->closing);
+            }
+            $this->accruer->settle($item, $at, ChargeReason::Change, closes: true);
 
             if ($downgrade === DowngradePolicy::Refund && $preview->unused->isPositive()) {
                 $this->refund->issue($item, $this->unusedValue($item, $at), 'Unused '.$oldName);
@@ -934,41 +939,87 @@ final class SubscriptionManager
         if (! $item->price->isRecurring() || ! $newPrice->isRecurring()) {
             throw new TermNotSwitchable("Item {$item->id} switches term between recurring prices only.");
         }
-        if (! $period->contains($at)) {
-            throw new TermNotSwitchable("{$at->toIso8601String()} is outside the item's current period; there is no running period to settle.");
+        if ($at->lessThan($period->start)) {
+            throw new TermNotSwitchable("{$at->toIso8601String()} is before the item's current period; there is no running period to settle.");
         }
 
-        $closing = new Period($period->start, $at);
+        $currency = $item->subscription->currency;
+        $zero = Money::ofMinor(0, $currency);
+        $spent = [];
+        $settled = [];
+        $usageLines = [];
+        $caughtUp = false;
+
+        // A renewal that is due runs first, as in switchTerm(): bill what it would.
+        while ($period->end <= $at) {
+            $usageLines = [...$usageLines, ...$this->rateUsage($item, $period)];
+            if ($this->accruer->inArrears($item)) {
+                $settled = [...$settled, ...$this->accruer->previewSettle($item, $period, $period->end, false, $spent)];
+            }
+            $period = $item->price->recurrence()->period($period->end);
+            if (! $this->accruer->inArrears($item)) {
+                $settled = [...$settled, ...$this->accruer->windowLines($item, $item->price, $item->periodAmount(), $period, $period, null, $spent)];
+            }
+            $caughtUp = true;
+        }
+
+        $closing = $at->greaterThan($period->start) ? new Period($period->start, $at) : null;
         $opening = $newPrice->recurrence()->period($at);
 
         if ($this->periodBilledFrom($item, $opening, $at)) {
             throw new TermNotSwitchable("Item {$item->id} has a period already billed inside {$opening->toRange()}.");
         }
 
-        $currency = $item->subscription->currency;
-        $unused = $this->refund->amount($item, $this->unusedValue($item, $at));
-
-        $usage = Money::ofMinor(0, $currency);
-        $usageLines = [];
-
-        foreach ($this->usage->rate($item, $closing) as $rated) {
-            $usage = $usage->plus($rated['amount']);
-            $usageLines[] = [
-                'dimension' => $rated['dimension']->key,
-                'used' => (float) $rated['used'],
-                'unit' => $rated['dimension']->unit,
-                'amount_minor' => $rated['amount']->getMinorAmount()->toInt(),
-            ];
+        if ($closing !== null) {
+            $usageLines = [...$usageLines, ...$this->rateUsage($item, $closing)];
+        }
+        if ($this->accruer->inArrears($item)) {
+            $settled = [...$settled, ...$this->accruer->previewSettle($item, $period, $at, true, $spent)];
         }
 
-        return new TermSwitchPreview(
-            $closing,
-            $opening,
-            $unused,
-            $usage,
-            $this->accruer->quote($item, $newPrice, $opening),
-            $usageLines,
+        // A prepaid period renewed just now holds no invoice yet, so nothing of it is returned.
+        $unused = $caughtUp ? $zero : $this->refund->amount($item, $this->unusedValue($item, $at));
+        $recurring = $this->accruer->windowLines($item, $newPrice, $newPrice->amountFor((float) $item->quantity), $opening, $opening, null, $spent);
+        $billing = $item->billing_mode ?? $newPrice->billing_mode ?? BillingMode::InAdvance;
+        $billing = $newPrice->pricing_model->isUsageBased() ? BillingMode::InAdvance : $billing;
+
+        $tax = app(TaxResolver::class);
+        $context = $item->subscription->account->taxContext();
+        $sum = fn (array $lines, bool $taxed = false): Money => array_reduce(
+            $lines,
+            fn (Money $carry, Money $line): Money => $carry->plus($taxed ? $tax->resolve($line, $context)->amount : $line),
+            $zero,
         );
+        $usage = array_map(fn (array $l): Money => Money::ofMinor($l['amount_minor'], $currency), $usageLines);
+        $now = [...$settled, ...$usage, ...($billing === BillingMode::InAdvance ? $recurring : [])];
+
+        return new TermSwitchPreview(
+            closing: $closing,
+            opening: $opening,
+            unused: $unused,
+            usage: $sum($usage),
+            recurring: $sum($recurring),
+            usageLines: $usageLines,
+            settlement: $sum($settled),
+            billing: $billing,
+            nowTax: $sum($now, true),
+            recurringTax: $sum($recurring, true),
+        );
+    }
+
+    /**
+     * The item's metered usage in $period, rated but not billed, one entry per dimension.
+     *
+     * @return list<array{dimension:string,used:float,unit:?string,amount_minor:int}>
+     */
+    private function rateUsage(SubscriptionItem $item, Period $period): array
+    {
+        return array_map(fn (array $rated): array => [
+            'dimension' => $rated['dimension']->key,
+            'used' => (float) $rated['used'],
+            'unit' => $rated['dimension']->unit,
+            'amount_minor' => $rated['amount']->getMinorAmount()->toInt(),
+        ], $this->usage->rate($item, $period));
     }
 
     /**

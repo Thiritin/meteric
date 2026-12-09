@@ -145,8 +145,9 @@ use Meteric\Facades\Meteric;
 $item = Meteric::switchTerm($item, $yearlyPrice);
 ```
 
-A renewal that is due at the switch instant runs first. Then three things
-happen, in this order:
+A renewal that is due at the switch instant runs first, with the usage of the
+period it closes, as `meteric:run` would have. Then three things happen, in this
+order:
 
 1. **The closing window's usage is rolled up.** Metered usage recorded between
    the period start and the switch is rated and billed with the period it
@@ -157,10 +158,19 @@ happen, in this order:
    period with its options and addons before discounts. `Refund` returns it as
    `Unused <plan>` credit notes in the same way as a
    [refund downgrade](#downgrades), discount share and cap included, and
-   `Discard` forfeits it. An in-arrears period is billed for what it ran, so it
-   leaves nothing unused.
+   `Discard` forfeits it. An in-arrears period is billed now for the part that
+   ran, with its options, addons and discounts over the same share, so it leaves
+   nothing unused. A fixed discount takes only the share of the period that ran,
+   since the period ends early.
 3. **The new period is accrued whole** on the new term, `[at, at + term)`, with
-   its options, addons and discounts.
+   its options, addons scaled to the term, and discounts. A prepaid period is
+   billed now; an in-arrears one is billed at its end by the renewal.
+
+A switch at the very start of a period has nothing to close: `closing` is null and
+an in-arrears item bills nothing now.
+
+A discount spends one term on every period it reduces, whatever the length, so a
+switch from monthly to yearly turns the next term into a year.
 
 Left out, the policy is `meteric.proration.downgrade` (`discard` unless
 configured). `Defer` throws `InvalidArgumentException`, since a term switch that
@@ -191,27 +201,39 @@ Preview it before a person confirms:
 ```php
 $preview = Meteric::previewTermSwitch($item, $yearlyPrice);
 
-$preview->closing;      // Period the running period is cut to
-$preview->opening;      // Period that opens on the new term
-$preview->unused;       // Money, what Refund would return for the remainder
-$preview->usage;        // Money, the closing window's rated usage
-$preview->usageLines;   // one entry per dimension: dimension, used, unit, amount_minor
-$preview->recurring;    // Money, the new period billed whole
-$preview->total();      // recurring + usage - unused
+$preview->closing;             // ?Period the running period is cut to, null at its start
+$preview->opening;             // Period that opens on the new term
+$preview->settlement;          // Money, the part of an in-arrears period that ran, and any due renewal
+$preview->usage;               // Money, the rated usage up to the switch
+$preview->usageLines;          // one entry per dimension: dimension, used, unit, amount_minor
+$preview->unused;              // Money, what Refund would return for the remainder
+$preview->now();               // settlement + usage, plus recurring when prepaid
+$preview->nowTax;              // Money, tax on what is billed now, per line
+$preview->nowGross();          // now() + nowTax
+$preview->billing;             // BillingMode the new period bills in
+$preview->recurring;           // Money, the new period billed whole
+$preview->recurringTax;        // Money, tax on it, per line
+$preview->recurringGross();    // recurring + recurringTax
+$preview->recurringBilledAt(); // opening start when prepaid, opening end in arrears
+$preview->total();             // now() - unused
 $preview->toArray();
 ```
 
 `previewTermSwitch()` writes nothing, spends no discount term, and runs the same
 guards. Both throw `Meteric\Exceptions\TermNotSwitchable` when the item is not
 active, has no period, is not moving between recurring prices, when the instant
-is outside the running period, or when a window inside the period that would
-open has already been billed.
+is before the running period, or when a window inside the period that would
+open has already been billed. An instant past the period's end previews the
+renewal that is due as part of the settlement.
 
 `unused` is what a `Refund` switch would credit, whatever policy the switch then
 takes, and it is zero for an in-arrears item or when nothing of the period was
-invoiced. Usage rating, the unused amount and the new period's amount are the
-same calculations the switch then writes, so a preview shown to a customer and
-the documents they get cannot disagree.
+invoiced, or when the renewal that is due has not been invoiced yet. The
+settlement, the usage, the unused amount and the new period come from the same
+calculations the switch and the renewal then write, line by line, and the tax is
+resolved per line as the invoice resolves it, so a preview shown to a customer
+and the documents they get cannot disagree. The scenarios in
+`tests/Scenarios/TermSwitchScenarioTest.php` assert both side by side.
 
 ## Charges and credit notes
 

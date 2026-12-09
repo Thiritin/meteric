@@ -68,7 +68,9 @@ extension, an addon booking, an option or quantity increase) is discounted by th
 discounts that already reduced that period, as at renewal, and spends no term.
 An in-arrears period billed in parts is discounted once: a fixed discount takes
 only what it has not yet taken in that period, and a one-term discount keeps
-covering the whole period. A discount charge that spent a term records it in
+covering the whole period. A period that ends early, at a term switch or a
+cancellation `now`, gives a fixed discount only the share of the period that ran.
+A discount charge that spent a term records it in
 `metadata.term`, and voiding it with `voidInvoice($invoice, voidCharges: true)`
 gives the term back, since the period it discounted is written off. A refund
 under `DowngradePolicy::Refund` is reduced in the share the period was

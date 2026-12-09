@@ -62,16 +62,21 @@ holds an invoiced, settled or void charge. See
 #### `switchTerm(SubscriptionItem $item, Price $newPrice, ?CarbonImmutable $at = null, ?DowngradePolicy $downgrade = null): SubscriptionItem`
 
 Settle the running period and open a new one from `$at` on the new price's term.
-The closing window's usage is rolled up, the unused rest of the running period
-is returned by credit note under `Refund` or forfeited under `Discard` (null reads
-`meteric.proration.downgrade`), and the new period is accrued whole. Throws
+A renewal that is due runs first, its period's usage included. The closing
+window's usage is rolled up, an in-arrears period bills the part that ran, the
+unused rest of a prepaid period is returned by credit note under `Refund` or
+forfeited under `Discard` (null reads `meteric.proration.downgrade`), and the new
+period is accrued whole, billed at its start or, in arrears, at its end. Throws
 `TermNotSwitchable`, and `InvalidArgumentException` for `Defer`. See [Term changes](/usage/plan-changes#term-changes).
 
 #### `previewTermSwitch(SubscriptionItem $item, Price $newPrice, ?CarbonImmutable $at = null): TermSwitchPreview`
 
 What `switchTerm()` would write, without writing it: the closing and opening
-periods, what `Refund` would return for the unused rest, the closing window's rated usage with a line per
-dimension, the new period's amount, and their total. Same guards.
+periods, the settlement billed now (the part of an in-arrears period that ran and
+any renewal that is due), the rated usage with a line per dimension, what `Refund`
+would return for the unused rest, the new period's amount and whether it bills at
+its start or its end, and tax on what is billed now and on the new period. The
+figures equal the documents the switch then issues. Same guards.
 
 #### `rebasePeriod(SubscriptionItem $item, CarbonImmutable $newEnd, bool $prorate = false, ?CarbonImmutable $at = null, ?DowngradePolicy $downgrade = null): SubscriptionItem`
 

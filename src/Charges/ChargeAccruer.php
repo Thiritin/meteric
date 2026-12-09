@@ -110,10 +110,12 @@ final class ChargeAccruer
      * marker: a period charged at its start before arrears timing existed, or
      * by an order, is already billed through its end and settles nothing.
      * Options and addons are billed with it over the same share of the period.
+     * $closes says the period ends at $until, so a fixed discount takes only
+     * the share of it that ran.
      *
      * @return list<Charge>
      */
-    public function settle(SubscriptionItem $item, CarbonImmutable $until, ChargeReason $reason = ChargeReason::Renewal): array
+    public function settle(SubscriptionItem $item, CarbonImmutable $until, ChargeReason $reason = ChargeReason::Renewal, bool $closes = false): array
     {
         $period = $item->current_period;
         if ($period === null || ! $this->inArrears($item)) {
@@ -126,7 +128,7 @@ final class ChargeAccruer
             return [];
         }
 
-        return $this->billPart($item, $period, new Period($from, $to), $reason);
+        return $this->billPart($item, $period, new Period($from, $to), $reason, $closes ? $to : null);
     }
 
     /**
@@ -136,9 +138,9 @@ final class ChargeAccruer
      *
      * @return list<Charge>
      */
-    public function billPart(SubscriptionItem $item, Period $period, Period $window, ChargeReason $reason = ChargeReason::Renewal): array
+    public function billPart(SubscriptionItem $item, Period $period, Period $window, ChargeReason $reason = ChargeReason::Renewal, ?CarbonImmutable $endsAt = null): array
     {
-        return DB::transaction(function () use ($item, $period, $window, $reason): array {
+        return DB::transaction(function () use ($item, $period, $window, $reason, $endsAt): array {
             if (! $this->reserve($item, $window)) {
                 return [];
             }
@@ -150,7 +152,7 @@ final class ChargeAccruer
                 ->minus($this->valueFrom($rule, $period, $window->end, $full));
 
             $pp = new PlannedPeriod($window, $whole ? LineKind::Recurring : LineKind::Prorated, prorated: ! $whole);
-            $created = $this->billWindow($item, $pp, $share($item->periodAmount()), $reason, $share, $period);
+            $created = $this->billWindow($item, $pp, $share($item->periodAmount()), $reason, $share, $period, $this->allowance($rule, $period, $endsAt));
 
             if ($item->current_period?->toRange() !== $period->toRange()) {
                 $item->forceFill(['current_period' => $period])->save();
@@ -158,6 +160,61 @@ final class ChargeAccruer
 
             return $created;
         });
+    }
+
+    /**
+     * The net lines settle() would write for $period up to $until, without
+     * writing them. $spent carries the discount terms across the windows of
+     * one preview: see windowLines().
+     *
+     * @param  array<string,int>  $spent
+     * @return list<Money>
+     */
+    public function previewSettle(SubscriptionItem $item, Period $period, CarbonImmutable $until, bool $closes, array &$spent): array
+    {
+        $from = $this->billedThrough($item, $period);
+        $to = $until->min($period->end);
+        if ($to->lessThanOrEqualTo($from)) {
+            return [];
+        }
+
+        $rule = $item->price->recurrence();
+
+        return $this->windowLines($item, $item->price, $item->periodAmount(), $period, new Period($from, $to), $closes ? $this->allowance($rule, $period, $to) : null, $spent);
+    }
+
+    /**
+     * The net lines billing $window of $period at $term would raise, in the
+     * order billWindow() writes them: the base on $full a period, the options
+     * and addons, then each discount off what they came to. Writes nothing; a
+     * discount that would spend a term is counted in $spent, and one whose
+     * terms $spent has used up is left out.
+     *
+     * @param  array<string,int>  $spent
+     * @return list<Money>
+     */
+    public function windowLines(SubscriptionItem $item, Price $term, Money $full, Period $period, Period $window, ?\Closure $allowance, array &$spent): array
+    {
+        $rule = $term->recurrence();
+        $whole = $window->start->equalTo($period->start) && $window->end->equalTo($period->end)
+            && $rule->period($period->start)->end->equalTo($period->end);
+        $share = $whole ? null : fn (Money $f): Money => $this->valueFrom($rule, $period, $window->start, $f)
+            ->minus($this->valueFrom($rule, $period, $window->end, $f));
+
+        $base = $share === null ? $full : $share($full);
+        $lines = $base->isZero() ? [] : [$base];
+        foreach ($this->extraAmounts($item, $term, $full, $share) as ['amount' => $amount]) {
+            $lines[] = $amount;
+        }
+
+        $remaining = array_sum(array_map(fn (Money $m): int => $m->getMinorAmount()->toInt(), $lines));
+        foreach ($this->discountOffs($item, $remaining, $period, true, $allowance, $spent) as ['off' => $off]) {
+            if ($off > 0) {
+                $lines[] = Money::ofMinor(-$off, $full->getCurrency());
+            }
+        }
+
+        return $lines;
     }
 
     /** Where the item's billing in $period ends: its start when nothing in it is billed yet. */
@@ -190,6 +247,17 @@ final class ChargeAccruer
     }
 
     /**
+     * A period that ends early at $endsAt, closed by a term switch or a
+     * cancellation, gives a fixed discount only the share of it that ran.
+     */
+    private function allowance(RecurrenceRule $rule, Period $period, ?CarbonImmutable $endsAt): ?\Closure
+    {
+        return $endsAt === null || $endsAt->greaterThanOrEqualTo($period->end)
+            ? null
+            : fn (Money $full): Money => $full->minus($this->valueFrom($rule, $period, $endsAt, $full));
+    }
+
+    /**
      * What [$at, end of $period) is worth at $full a cycle. A whole cycle is
      * prorated over itself; any other period (a stub, a rebased end) counts
      * whole cycles back from its end and prorates the cycle $at falls in.
@@ -219,7 +287,7 @@ final class ChargeAccruer
      *
      * @return list<Charge>
      */
-    private function billWindow(SubscriptionItem $item, PlannedPeriod $pp, Money $amount, ChargeReason $reason, ?\Closure $share = null, ?Period $context = null): array
+    private function billWindow(SubscriptionItem $item, PlannedPeriod $pp, Money $amount, ChargeReason $reason, ?\Closure $share = null, ?Period $context = null, ?\Closure $allowance = null): array
     {
         $price = $item->price;
 
@@ -244,7 +312,7 @@ final class ChargeAccruer
 
         // A discount comes off what the period actually billed, so it
         // is raised last and reads the figures above it.
-        return array_merge($period, $this->billDiscounts($item, $pp->period, $period, $reason, $context ?? $pp->period));
+        return array_merge($period, $this->billDiscounts($item, $pp->period, $period, $reason, $context ?? $pp->period, allowance: $allowance));
     }
 
     /**
@@ -387,38 +455,36 @@ final class ChargeAccruer
     {
         $created = [];
 
-        foreach ($this->optionAmounts($item, $item->price) as ['option' => $option, 'amount' => $amount]) {
-            $amount = $share === null ? $amount : $share($amount);
-            if ($amount->isZero()) {
+        foreach ($this->extraAmounts($item, $item->price, $item->periodAmount(), $share) as $extra) {
+            $amount = $extra['amount'];
+            if (isset($extra['option'])) {
+                $option = $extra['option'];
+                $price = $option->price;
+                $scaled = $price->termRatio($item->price) !== null;
+
+                $created[] = Charge::pendingForItem($item, [
+                    'origin_type' => 'item_option',
+                    'origin_id' => $option->id,
+                    'kind' => LineKind::Option,
+                    'description' => ucfirst($option->key),
+                    'quantity' => $option->quantity,
+                    'unit' => ($scaled ? $item->price : $price)->interval?->value,
+                    'unit_minor' => $price->unit_rate === null
+                        ? $price->scaleToTerm(Money::ofMinor($price->amount_minor, $price->currency), $item->price)->getMinorAmount()->toInt()
+                        : null,
+                    'unit_rate' => $scaled ? null : $price->unit_rate,
+                    'amount_minor' => $amount->getMinorAmount()->toInt(),
+                    'covers' => $period,
+                    'idempotency_key' => 'opt_'.substr(hash('sha256', $option->id.$period->toRange()), 0, 36),
+                ], $reason);
+
                 continue;
             }
-            $price = $option->price;
-            $scaled = $price->termRatio($item->price) !== null;
 
-            $created[] = Charge::pendingForItem($item, [
-                'origin_type' => 'item_option',
-                'origin_id' => $option->id,
-                'kind' => LineKind::Option,
-                'description' => ucfirst($option->key),
-                'quantity' => $option->quantity,
-                'unit' => ($scaled ? $item->price : $price)->interval?->value,
-                'unit_minor' => $price->unit_rate === null
-                    ? $price->scaleToTerm(Money::ofMinor($price->amount_minor, $price->currency), $item->price)->getMinorAmount()->toInt()
-                    : null,
-                'unit_rate' => $scaled ? null : $price->unit_rate,
-                'amount_minor' => $amount->getMinorAmount()->toInt(),
-                'covers' => $period,
-                'idempotency_key' => 'opt_'.substr(hash('sha256', $option->id.$period->toRange()), 0, 36),
-            ], $reason);
-        }
-
-        foreach ($this->addonAmounts($item, $item->periodAmount()) as ['addon' => $addon, 'amount' => $amount, 'relative' => $relative]) {
-            $amount = $share === null ? $amount : $share($amount);
-            if ($amount->isZero()) {
-                continue;
-            }
+            ['addon' => $addon, 'relative' => $relative] = $extra;
             $price = $addon->price;
             $amountMinor = $amount->getMinorAmount()->toInt();
+            $scaled = ! $relative && $price->termRatio($item->price) !== null;
 
             $created[] = Charge::pendingForItem($item, [
                 'origin_type' => 'addon',
@@ -428,9 +494,13 @@ final class ChargeAccruer
                     ? $price->percentLabel().'% of '.($item->product->name ?? 'plan')
                     : ($addon->product->name ?? 'Addon'),
                 'quantity' => $relative ? 1 : $addon->quantity,
-                'unit' => $price->interval?->value,
-                'unit_minor' => $relative ? $amountMinor : ($price->unit_rate === null ? $price->amount_minor : null),
-                'unit_rate' => $relative ? null : $price->unit_rate,
+                'unit' => ($scaled ? $item->price : $price)->interval?->value,
+                'unit_minor' => match (true) {
+                    $relative => $amountMinor,
+                    $price->unit_rate !== null => null,
+                    default => $price->scaleToTerm(Money::ofMinor($price->amount_minor, $price->currency), $item->price)->getMinorAmount()->toInt(),
+                },
+                'unit_rate' => $relative || $scaled ? null : $price->unit_rate,
                 'amount_minor' => $amountMinor,
                 'covers' => $period,
                 'idempotency_key' => 'addon_'.substr(hash('sha256', $addon->id.$period->toRange()), 0, 34),
@@ -438,6 +508,27 @@ final class ChargeAccruer
         }
 
         return $created;
+    }
+
+    /**
+     * The item's options, then its addons, for one period of $term on a base of
+     * $base, each scaled to the window by $share (whole when null). Extras that
+     * come to nothing are left out, as billExtras() writes no line for them.
+     *
+     * @return list<array{amount:Money,option?:ItemOption,addon?:Addon,relative?:bool}>
+     */
+    private function extraAmounts(SubscriptionItem $item, Price $term, Money $base, ?\Closure $share): array
+    {
+        $extras = [];
+
+        foreach ($this->optionAmounts($item, $term) as ['option' => $option, 'amount' => $amount]) {
+            $extras[] = ['option' => $option, 'amount' => $share === null ? $amount : $share($amount)];
+        }
+        foreach ($this->addonAmounts($item, $base, $term) as ['addon' => $addon, 'amount' => $amount, 'relative' => $relative]) {
+            $extras[] = ['addon' => $addon, 'relative' => $relative, 'amount' => $share === null ? $amount : $share($amount)];
+        }
+
+        return array_values(array_filter($extras, fn (array $e): bool => ! $e['amount']->isZero()));
     }
 
     /**
@@ -474,19 +565,58 @@ final class ChargeAccruer
      * @param  list<Charge>  $billed
      * @return list<Charge>
      */
-    private function billDiscounts(SubscriptionItem $item, Period $covers, array $billed, ChargeReason $reason, Period $context, bool $opens = true): array
+    private function billDiscounts(SubscriptionItem $item, Period $covers, array $billed, ChargeReason $reason, Period $context, bool $opens = true, ?\Closure $allowance = null): array
     {
         $remaining = 0;
         foreach ($billed as $charge) {
             $remaining += $charge->amount_minor;
         }
 
+        $spent = [];
+        $created = [];
+
+        foreach ($this->discountOffs($item, $remaining, $context, $opens, $allowance, $spent) as ['discount' => $discount, 'off' => $off, 'spends' => $spends]) {
+            if ($spends) {
+                $discount->consume();
+            }
+            if ($off <= 0) {
+                continue;
+            }
+
+            $created[] = Charge::pendingForItem($item, [
+                ...($spends ? ['metadata' => ['term' => true]] : []),
+                'origin_type' => 'discount',
+                'origin_id' => $discount->id,
+                'kind' => LineKind::Discount,
+                'description' => $discount->label,
+                'quantity' => 1,
+                'amount_minor' => -$off,
+                'covers' => $covers,
+                'idempotency_key' => 'disc_'.substr(hash('sha256', $discount->id.$covers->toRange().implode(',', array_map(fn (Charge $c) => $c->id, $billed))), 0, 35),
+            ], $reason);
+        }
+
+        return $created;
+    }
+
+    /**
+     * What each line discount takes off $remaining billed inside $context, in
+     * order, without writing. A discount that has not reduced $context yet
+     * spends a term, counted in $spent, so a preview of several windows sees
+     * the terms the earlier ones used. $allowance scales a fixed discount to
+     * the share of $context that runs when the period ends early.
+     *
+     * @param  array<string,int>  $spent
+     * @return list<array{discount:Discount,off:int,spends:bool}>
+     */
+    private function discountOffs(SubscriptionItem $item, int $remaining, Period $context, bool $opens, ?\Closure $allowance, array &$spent): array
+    {
         if ($remaining <= 0) {
             return [];
         }
 
         $currency = $item->subscription->currency;
-        $created = [];
+        $offs = [];
 
         $discounts = Models::query(Discount::class)
             ->where('item_id', $item->id)
@@ -505,36 +635,27 @@ final class ChargeAccruer
             $applied = $prior->exists();
 
             if (! $applied) {
-                if (! $opens || ! $discount->hasTermsLeft()) {
+                $left = $discount->termsLeft();
+                if (! $opens || ! $discount->hasTermsLeft() || ($left !== null && $left <= ($spent[$discount->id] ?? 0))) {
                     continue;
                 }
-                $discount->consume();
+                $spent[$discount->id] = ($spent[$discount->id] ?? 0) + 1;
             }
 
             $off = $discount->reduce(Money::ofMinor($remaining, $currency))->getMinorAmount()->toInt();
-            if ($applied && $discount->kind === DiscountKind::Fixed) {
-                $off = min($off, max(0, (int) $discount->amount_minor + (int) $prior->sum('amount_minor')));
+            if ($discount->kind === DiscountKind::Fixed && ($applied || $allowance !== null)) {
+                $cap = Money::ofMinor((int) $discount->amount_minor, $currency);
+                $cap = $allowance === null ? $cap->getMinorAmount()->toInt() : $allowance($cap)->getMinorAmount()->toInt();
+                $off = min($off, max(0, $cap + ($applied ? (int) $prior->sum('amount_minor') : 0)));
             }
 
-            if ($off <= 0) {
-                continue;
+            $offs[] = ['discount' => $discount, 'off' => $off, 'spends' => ! $applied];
+            if ($off > 0) {
+                $remaining -= $off;
             }
-
-            $remaining -= $off;
-            $created[] = Charge::pendingForItem($item, [
-                ...($applied ? [] : ['metadata' => ['term' => true]]),
-                'origin_type' => 'discount',
-                'origin_id' => $discount->id,
-                'kind' => LineKind::Discount,
-                'description' => $discount->label,
-                'quantity' => 1,
-                'amount_minor' => -$off,
-                'covers' => $covers,
-                'idempotency_key' => 'disc_'.substr(hash('sha256', $discount->id.$covers->toRange().implode(',', array_map(fn (Charge $c) => $c->id, $billed))), 0, 35),
-            ], $reason);
         }
 
-        return $created;
+        return $offs;
     }
 
     /**
@@ -569,7 +690,7 @@ final class ChargeAccruer
             $total = $total->plus($amount);
         }
 
-        foreach ($this->addonAmounts($item, $base) as ['amount' => $amount]) {
+        foreach ($this->addonAmounts($item, $base, $price) as ['amount' => $amount]) {
             $total = $total->plus($amount);
         }
 
@@ -602,7 +723,7 @@ final class ChargeAccruer
      *
      * @return list<array{addon:Addon,amount:Money,relative:bool}>
      */
-    private function addonAmounts(SubscriptionItem $item, Money $base): array
+    private function addonAmounts(SubscriptionItem $item, Money $base, Price $term): array
     {
         $priced = [];
 
@@ -611,7 +732,7 @@ final class ChargeAccruer
 
             $priced[] = [
                 'addon' => $addon,
-                'amount' => $relative ? $addon->price->amountOfBase($base) : $addon->price->amountForQuantity((float) $addon->quantity),
+                'amount' => $relative ? $addon->price->amountOfBase($base) : $addon->price->amountForTerm((float) $addon->quantity, $term),
                 'relative' => $relative,
             ];
         }
