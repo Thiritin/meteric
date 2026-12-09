@@ -192,8 +192,28 @@ it('quotes a basket with addon, option and discount, freezes it, and invoices th
     ], 26600 - 2660 + 900, 4720, 26600],
 ]);
 
-it('bills the first paid period when an order trial ends')
-    ->todo(note: 'Nothing bills trial_end to the first renewal: renew() at 2026-04-24 bills 04-24..05-24, so 03-24..04-24 is never charged.');
+// A 14-day trial from Mar 10 ends Mar 24: the first month, Mar 24 to Apr 24, bills then.
+it('bills the first paid period when an order trial ends', function () {
+    Story::at('2026-03-10 12:00');
+    $acme = Story::acme();
+    $order = Meteric::createOrder()->account($acme)->trialDays(14)->add(Story::plan('Server S', 1000), 1, label: 'web1', group: 'server')->create();
+    $sub = Subscription::findOrFail(Meteric::confirmOrder($order)->subscription_id);
+
+    Story::at('2026-03-24 12:00');
+    $this->artisan('meteric:run')->assertSuccessful();
+    $first = Invoice::query()->sole();
+    $state = $sub->fresh()->state;
+
+    Story::at('2026-04-24 12:00');
+    $this->artisan('meteric:run')->assertSuccessful();
+    $second = Invoice::query()->latest('id')->first();
+
+    expect(Story::lines($first))->toBe([['Server S - web1', 'recurring', 1000]])
+        ->and($first->lines()->first()->charge->covers->label())->toBe('2026-03-24 to 2026-04-24')
+        ->and($state)->toBe(SubscriptionState::Active)
+        ->and(Invoice::count())->toBe(2)
+        ->and($second->lines()->first()->charge->covers->start->toDateString())->toBe('2026-04-24');
+});
 
 it('bills a postpaid order at the end of its first period, not at checkout', function () {
     Story::at('2026-03-10 12:00');
@@ -343,5 +363,6 @@ it('keeps an unrelated pending charge off the invoice a paid order issues', func
     $invoice = Invoice::findOrFail(Meteric::payOrder($order, Money::ofMinor(1000, 'EUR'))->invoice_id);
 
     expect($invoice->total_minor)->toBe(1000)
-        ->and($invoice->state)->toBe(InvoiceState::Paid);
-})->todo(note: 'payOrder invoices every pending charge of the account, so the invoice is 1500 and the 1000 payment leaves it partly paid.');
+        ->and($invoice->state)->toBe(InvoiceState::Paid)
+        ->and(Charge::where('state', 'pending')->pluck('amount_minor')->all())->toBe([500]);
+});

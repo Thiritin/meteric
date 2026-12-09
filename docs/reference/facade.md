@@ -24,8 +24,9 @@ periods. Idempotent. Returns the created charges.
 #### `changePlan(SubscriptionItem $item, Price $newPrice, ?DowngradePolicy $downgrade = null, ?UpgradePolicy $upgrade = null, ?CarbonImmutable $at = null): SubscriptionItem`
 
 Switch an item's plan. Direction is detected from the price. `$upgrade` picks the
-upgrade policy, `$downgrade` the downgrade policy. See
-[Plan changes](/usage/plan-changes).
+upgrade policy, `$downgrade` the downgrade policy (`Defer`, `Discard` or
+`Refund`). A price on another recurrence throws `InvalidArgumentException`; that
+is `switchTerm()`. See [Plan changes](/usage/plan-changes).
 
 #### `cancelPendingChange(SubscriptionItem $item): SubscriptionItem`
 
@@ -60,31 +61,33 @@ holds an invoiced, settled or void charge. See
 #### `switchTerm(SubscriptionItem $item, Price $newPrice, ?CarbonImmutable $at = null, ?DowngradePolicy $downgrade = null): SubscriptionItem`
 
 Settle the running period and open a new one from `$at` on the new price's term.
-The closing window's usage is rolled up, what it was billed and will not deliver
-comes back as one `Unused <plan>` credit, and the new period is accrued whole.
-Throws `TermNotSwitchable`. See [Term changes](/usage/plan-changes#term-changes).
+The closing window's usage is rolled up, the unused rest of the running period
+is returned by credit note under `Refund` or forfeited under `Discard` (null reads
+`meteric.proration.downgrade`), and the new period is accrued whole. Throws
+`TermNotSwitchable`, and `InvalidArgumentException` for `Defer`. See [Term changes](/usage/plan-changes#term-changes).
 
 #### `previewTermSwitch(SubscriptionItem $item, Price $newPrice, ?CarbonImmutable $at = null): TermSwitchPreview`
 
 What `switchTerm()` would write, without writing it: the closing and opening
-periods, the unused credit, the closing window's rated usage with a line per
+periods, what `Refund` would return for the unused rest, the closing window's rated usage with a line per
 dimension, the new period's amount, and their total. Same guards.
 
 #### `rebasePeriod(SubscriptionItem $item, CarbonImmutable $newEnd, bool $prorate = false, ?CarbonImmutable $at = null, ?DowngradePolicy $downgrade = null): SubscriptionItem`
 
 Move an item's period end, keeping its start. The subscription's period follows
 the earliest active item. With `$prorate`, the span between the old end and the
-new one is charged at the full period rate as one pending line: `Prorated` when
-extended, `Credit` when shortened under `DowngradePolicy::Credit`, nothing when
-shortened under `Discard`. Null `$downgrade` reads `meteric.proration.downgrade`. Throws `PeriodNotRebasable` for an inactive
+new one is settled at the full period rate: an extension is one pending
+`Prorated` line for the part not already billed, a shortening is returned by
+credit note under `Refund` and forfeited under `Discard`. Null `$downgrade` reads
+`meteric.proration.downgrade`; `Defer` throws `InvalidArgumentException`. Throws `PeriodNotRebasable` for an inactive
 or one-off item, or an end not after the start. See
 [Rebase a period](/usage/subscriptions#rebase-a-period).
 
 #### `previewRebase(SubscriptionItem $item, CarbonImmutable $newEnd, ?CarbonImmutable $at = null): RebasePreview`
 
 What `rebasePeriod()` would write, without writing it: the target period, the
-line kind (`Prorated`, `Credit`, or null when the end does not move) and the
-absolute amount. Same guards.
+line kind (`Prorated` for an extension, otherwise null) and the absolute amount,
+for a shortening the value of the span given up. Same guards.
 
 #### `cancel(Subscription $sub, string|CarbonImmutable $at = 'period_end', ?CarbonImmutable $when = null, array $meta = []): Subscription`
 
@@ -130,7 +133,8 @@ it later. No subscription, charge, or invoice exists until the order is paid. Se
 
 #### `payOrder(Order $order, Money $amount, ?string $ref = null): Order`
 
-Pay an order in full and materialize its subscription and paid invoice.
+Pay an order in full and materialize its subscription and a paid invoice holding
+only that subscription's charges.
 
 #### `confirmOrder(Order $order): Order`
 
@@ -164,12 +168,14 @@ this, so you rarely call it directly.
 
 #### `addAddon(SubscriptionItem $item, Price $price, ?string $group = null, float $qty = 1, ?CarbonImmutable $at = null, ?DowngradePolicy $downgrade = null): Addon`
 
-Book a prorated addon. Members of the same `group` are swapped (the old one is
-credited out unless `$downgrade` is `Discard`).
+Book a prorated addon. Members of the same `group` are swapped, the old one's
+unused value settled under `$downgrade`.
 
 #### `removeAddon(Addon $addon, ?CarbonImmutable $at = null, ?DowngradePolicy $downgrade = null): void`
 
-Remove an addon mid-cycle with a prorated credit for the unused portion. `Discard` books no credit.
+Remove an addon mid-cycle. The prorated unused portion is returned by credit note
+under `Refund` or forfeited under `Discard`. Throws `InvalidArgumentException`
+for an addon that is not active.
 
 #### `setAddonQuantity(Addon $addon, float $qty, ?CarbonImmutable $at = null, ?DowngradePolicy $downgrade = null): Addon`
 
@@ -193,7 +199,8 @@ value, and display label off the `ProductOptionValue`, then calls `setOption`.
 
 #### `setQuantity(SubscriptionItem $item, float $qty, ?CarbonImmutable $at = null, ?DowngradePolicy $downgrade = null): SubscriptionItem`
 
-Change an item's base quantity, prorating the difference.
+Change an item's base quantity, prorating `amountFor(new) - amountFor(old)`. A
+decrease follows `$downgrade`.
 
 #### `applyDiscount(SubscriptionItem $item, DiscountSpec $spec): Discount`
 

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Meteric\Enums\DowngradePolicy;
 use Meteric\Enums\FirstPeriodPolicy;
 use Meteric\Enums\LineKind;
 use Meteric\Exceptions\TermNotSwitchable;
@@ -49,9 +50,11 @@ it('closes the running period and opens the new term from the switch date', func
     $product = switchProduct();
     $monthly = switchPrice($product, 3000, 'month');
     $yearly = switchPrice($product, 30000, 'year');
-    $item = switchSub($monthly)->items()->first();
+    $sub = switchSub($monthly);
+    $item = $sub->items()->first();
+    $invoice = Meteric::invoicePending($sub->account);
 
-    $item = Meteric::switchTerm($item, $yearly, CarbonImmutable::parse('2026-06-16T00:00:00Z'));
+    $item = Meteric::switchTerm($item, $yearly, CarbonImmutable::parse('2026-06-16T00:00:00Z'), DowngradePolicy::Refund);
 
     expect($item->price_id)->toBe($yearly->id)
         ->and($item->current_period->start->toIso8601String())->toBe('2026-06-16T00:00:00+00:00')
@@ -59,13 +62,14 @@ it('closes the running period and opens the new term from the switch date', func
         ->and($item->subscription->fresh()->current_period->end->toIso8601String())->toBe('2027-06-16T00:00:00+00:00');
 
     // 15 of June's 30 days unused at 30.00, then the year billed whole.
-    $credit = Charge::where('kind', LineKind::Credit->value)->firstOrFail();
+    $note = $invoice->fresh()->creditNotes()->sole();
     $opened = Charge::where('kind', LineKind::Recurring->value)->where('amount_minor', 30000)->firstOrFail();
 
-    expect($credit->amount_minor)->toBe(-1500)
-        ->and($credit->description)->toBe('Unused VPS')
+    expect($note->amount_minor)->toBe(1500)
+        ->and($note->reason)->toBe('Unused VPS')
         ->and($opened->covers->start->toIso8601String())->toBe('2026-06-16T00:00:00+00:00')
-        ->and((int) Charge::sum('amount_minor'))->toBe(3000 - 1500 + 30000);
+        ->and(Charge::where('kind', LineKind::Credit->value)->count())->toBe(0)
+        ->and((int) Charge::sum('amount_minor'))->toBe(3000 + 30000);
 });
 
 it('shortens the billed window so the period opening inside it still bills', function () {
@@ -115,20 +119,23 @@ it('previews exactly what the switch charges', function () {
     $product = switchProduct();
     $monthly = switchPrice($product, 3000, 'month');
     $yearly = switchPrice($product, 30000, 'year');
-    $item = switchSub($monthly)->items()->first();
+    $sub = switchSub($monthly);
+    $item = $sub->items()->first();
+    $invoice = Meteric::invoicePending($sub->account);
     $at = CarbonImmutable::parse('2026-06-16T00:00:00Z');
 
     $preview = Meteric::previewTermSwitch($item, $yearly, $at);
-    Meteric::switchTerm($item, $yearly, $at);
+    Meteric::switchTerm($item, $yearly, $at, DowngradePolicy::Refund);
 
     $moved = Charge::whereIn('kind', [LineKind::Credit->value, LineKind::Recurring->value])
         ->where('created_at', '>=', now()->subMinute())->sum('amount_minor');
+    $credited = (int) $invoice->fresh()->creditNotes()->sum('amount_minor');
 
     expect($preview->unused->getMinorAmount()->toInt())->toBe(1500)
         ->and($preview->recurring->getMinorAmount()->toInt())->toBe(30000)
         ->and($preview->total()->getMinorAmount()->toInt())->toBe(28500)
         // The first period's own 30.00 was billed before the switch.
-        ->and((int) $moved - 3000)->toBe(28500);
+        ->and((int) $moved - 3000 - $credited)->toBe(28500);
 });
 
 it('credits the addons and options the closing window billed, because the new period bills them again', function () {
@@ -139,8 +146,10 @@ it('credits the addons and options the closing window billed, because the new pe
     $extra = Product::create(['type' => 'addon', 'slug' => 'ts-bkp-'.uniqid(), 'name' => 'Backup', 'pricing_model' => 'fixed']);
     $extraPrice = switchPrice($extra, 1000, 'month');
 
-    $item = switchSub($monthly)->items()->first();
+    $sub = switchSub($monthly);
+    $item = $sub->items()->first();
     Meteric::addAddon($item, $extraPrice, at: CarbonImmutable::parse('2026-06-01T00:00:00Z'));
+    Meteric::invoicePending($sub->account);
 
     // June billed 30.00 + 10.00; half of it is unused at the switch.
     $preview = Meteric::previewTermSwitch($item, $yearly, CarbonImmutable::parse('2026-06-16T00:00:00Z'));
@@ -172,7 +181,8 @@ it('refuses a switch outside the running period', function () {
     $item = switchSub(switchPrice($product, 3000, 'month'))->items()->first();
     $yearly = switchPrice($product, 30000, 'year');
 
-    Meteric::switchTerm($item, $yearly, CarbonImmutable::parse('2026-07-02T00:00:00Z'));
+    // A date after the period would first renew into July, so take one before it.
+    Meteric::switchTerm($item, $yearly, CarbonImmutable::parse('2026-05-20T00:00:00Z'));
 })->throws(TermNotSwitchable::class);
 
 it('renews on the new term after the switch', function () {

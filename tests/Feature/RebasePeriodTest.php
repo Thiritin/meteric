@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Meteric\Enums\DowngradePolicy;
 use Meteric\Enums\FirstPeriodPolicy;
 use Meteric\Enums\ItemState;
 use Meteric\Enums\LineKind;
@@ -60,11 +61,14 @@ it('shortens a period and credits the span', function () {
     $sub = rebaseSub();
     $item = $sub->items()->first();
 
-    Meteric::rebasePeriod($item, CarbonImmutable::parse('2026-06-21T00:00:00Z'), prorate: true);
+    $invoice = Meteric::invoicePending($sub->account);
 
-    $credit = Charge::where('kind', LineKind::Credit->value)->firstOrFail();
-    expect($credit->amount_minor)->toBe(-1000)
-        ->and($credit->description)->toBe('Shortened VPS')
+    Meteric::rebasePeriod($item, CarbonImmutable::parse('2026-06-21T00:00:00Z'), prorate: true, downgrade: DowngradePolicy::Refund);
+
+    $note = $invoice->fresh()->creditNotes()->sole();
+    expect($note->amount_minor)->toBe(1000) // 10 of 30 days of 30.00
+        ->and($note->reason)->toBe('Shortened VPS')
+        ->and(Charge::where('kind', LineKind::Credit->value)->count())->toBe(0)
         ->and($item->fresh()->current_period->end->toIso8601String())->toBe('2026-06-21T00:00:00+00:00')
         ->and($sub->fresh()->current_period->end->toIso8601String())->toBe('2026-06-21T00:00:00+00:00');
 });

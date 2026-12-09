@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Meteric\Enums\DowngradePolicy;
 use Meteric\Enums\ItemState;
 use Meteric\Enums\LineKind;
 use Meteric\Enums\OptionType;
@@ -51,12 +52,15 @@ it('removes an addon directly with a prorated credit', function () {
     $ram = mutEdgePrice(1000);
     $addon = Meteric::addAddon($item, $ram, group: 'ram', qty: 1, at: mutEdgeAt());
 
-    app(ItemManager::class)->removeAddon($addon->fresh(), mutEdgeAt());
+    $invoice = Meteric::invoicePending($item->subscription->account);
 
-    // Booking charged +500 (15/30 of 1000); removal credits -500.
-    $credit = Charge::where('origin_type', 'addon')->where('kind', LineKind::Credit->value)->first();
-    expect($credit)->not->toBeNull()
-        ->and($credit->amount_minor)->toBe(-500)
+    app(ItemManager::class)->removeAddon($addon->fresh(), mutEdgeAt(), DowngradePolicy::Refund);
+
+    // Booking charged +500 (15/30 of 1000); removal credits 500 by credit note.
+    $note = $invoice->fresh()->creditNotes()->sole();
+    expect($note->amount_minor)->toBe(500)
+        ->and((int) $note->lines()->sum('net_minor'))->toBe(500)
+        ->and(Charge::where('kind', LineKind::Credit->value)->count())->toBe(0)
         ->and($addon->fresh()->state)->toBe(ItemState::Canceled);
 });
 
@@ -102,11 +106,14 @@ it('credits a base quantity decrease', function () {
     $item = mutEdgeItem();
     Meteric::setQuantity($item, 3, mutEdgeAt()); // +2 -> +3000
 
-    Meteric::setQuantity($item->fresh(), 1, mutEdgeAt()); // -2 -> credit
+    $invoice = Meteric::invoicePending($item->subscription->account);
 
-    $credit = Charge::where('description', 'Quantity change')->where('kind', LineKind::Credit->value)->first();
-    expect($credit)->not->toBeNull()
-        ->and($credit->amount_minor)->toBe(-3000)
+    Meteric::setQuantity($item->fresh(), 1, mutEdgeAt(), DowngradePolicy::Refund); // -2 -> credit
+
+    $note = $invoice->fresh()->creditNotes()->sole();
+    expect($note->amount_minor)->toBe(3000)
+        ->and((int) $note->lines()->sum('net_minor'))->toBe(3000)
+        ->and(Charge::where('kind', LineKind::Credit->value)->count())->toBe(0)
         ->and($item->fresh()->quantity)->toBe(1.0);
 });
 
@@ -115,10 +122,12 @@ it('credits a configurable option decrease', function () {
     $slot = mutEdgePrice(30, 'per_unit'); // €0.30/slot
 
     Meteric::setOption($item, 'slots', '8', 'quantity', price: $slot, qty: 8, at: mutEdgeAt()); // +120
-    Meteric::setOption($item->fresh(), 'slots', '2', 'quantity', price: $slot, qty: 2, at: mutEdgeAt()); // -6 slots
+    $invoice = Meteric::invoicePending($item->subscription->account);
+    Meteric::setOption($item->fresh(), 'slots', '2', 'quantity', price: $slot, qty: 2, at: mutEdgeAt(), downgrade: DowngradePolicy::Refund); // -6 slots
 
-    // delta -6 slots × €0.30 = €1.80, prorated 15/30 = €0.90 credit.
-    $credit = Charge::where('origin_type', 'item_option')->where('kind', LineKind::Credit->value)->first();
-    expect($credit)->not->toBeNull()
-        ->and($credit->amount_minor)->toBe(-90);
+    // delta -6 slots × €0.30 = €1.80, prorated 15/30 = €0.90 credit note.
+    $note = $invoice->fresh()->creditNotes()->sole();
+    expect($note->amount_minor)->toBe(90)
+        ->and((int) $note->lines()->sum('net_minor'))->toBe(90)
+        ->and(Charge::where('kind', LineKind::Credit->value)->count())->toBe(0);
 });

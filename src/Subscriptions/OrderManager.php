@@ -26,6 +26,7 @@ use Meteric\Events\OrderExpired;
 use Meteric\Events\OrderPaid;
 use Meteric\Events\SubscriptionStarted;
 use Meteric\Exceptions\LineNotMaterializable;
+use Meteric\Invoicing\InvoiceManager;
 use Meteric\Meteric;
 use Meteric\Models\Addon;
 use Meteric\Models\Charge;
@@ -228,7 +229,7 @@ final class OrderManager
             }
 
             // Money taken now needs its invoice now, whatever the account's schedule.
-            $invoice = app(Meteric::class)->invoicePending($sub->account, $locked->currency, force: $paying);
+            $invoice = app(InvoiceManager::class)->invoiceSubscription($sub, force: $paying);
 
             $payment = null;
             if ($paying && $invoice !== null) {

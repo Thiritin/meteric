@@ -15,6 +15,10 @@ enum LineKind: string
     case Addon = 'addon';
     case Option = 'option';
     case Discount = 'discount';
+    /**
+     * A negative line for unused value that nothing writes. It stays so
+     * charges and invoice lines already stored with it still read.
+     */
     case Credit = 'credit';
 
     /**
@@ -25,7 +29,7 @@ enum LineKind: string
 
     /**
      * Whether this kind is a product's base line (the parent), as opposed to a
-     * configurable option, addon, setup, usage, discount, or credit sub-item.
+     * configurable option, addon, setup, usage or discount sub-item.
      * A custom driver uses this to pick the parent charge within a line_group
      * and treat the rest as sub-items.
      */

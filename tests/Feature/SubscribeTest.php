@@ -93,12 +93,14 @@ it('defers the trial then bills the first real cycle on renewal', function () {
     // Nothing billed during the trial (trial_end = 2026-06-15).
     expect(Charge::where('subscription_id', $sub->id)->count())->toBe(0);
 
-    // The first post-trial cycle runs 06-15 → 07-15; renew once it has elapsed.
-    $created = Meteric::renew($sub, CarbonImmutable::parse('2026-07-16T00:00:00Z'));
+    // The first paid cycle runs 06-15 → 07-15 and is due when the trial ends.
+    $created = Meteric::renew($sub, CarbonImmutable::parse('2026-06-16T00:00:00Z'));
 
+    $charge = Charge::where('subscription_id', $sub->id)->sole();
     expect($created)->toHaveCount(1)
-        ->and(Charge::where('subscription_id', $sub->id)->count())->toBe(1)
-        ->and(Charge::where('subscription_id', $sub->id)->first()->amount_minor)->toBe(1000);
+        ->and($charge->amount_minor)->toBe(1000)
+        ->and($charge->covers->start->toDateString())->toBe('2026-06-15')
+        ->and($sub->fresh()->state)->toBe(SubscriptionState::Active);
 });
 
 it('is idempotent — re-accruing the same window bills nothing extra', function () {

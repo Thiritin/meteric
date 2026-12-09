@@ -358,7 +358,7 @@ CREATE TABLE meteric_charges (
   unit            text,                        -- quantity unit label (month, hours, GB)
   unit_minor      bigint,                      -- integer unit price (fixed/per-unit)
   unit_rate       numeric(20,8),               -- sub-cent unit rate (usage), for display
-  amount_minor    bigint NOT NULL,             -- rounded billable amount; signed (negative = credit)
+  amount_minor    bigint NOT NULL,             -- rounded billable amount; signed (negative = discount)
   currency        char(3) NOT NULL CHECK (currency ~ '^[A-Z]{3}$'),
   covers          tstzrange,                   -- service period billed
   idempotency_key text NOT NULL,

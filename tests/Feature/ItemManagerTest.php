@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Meteric\Enums\DowngradePolicy;
 use Meteric\Enums\ItemState;
 use Meteric\Enums\LineKind;
 use Meteric\Facades\Meteric;
@@ -58,12 +59,14 @@ it('prorates an addon booked mid-cycle', function () {
 it('swaps an addon within a group (credit old + charge new)', function () {
     $item = midCycleItem();
     Meteric::addAddon($item, priced(1000), group: 'ram', qty: 1, at: changeAt());
-    Meteric::addAddon($item, priced(2000), group: 'ram', qty: 1, at: changeAt());
+    $invoice = Meteric::invoicePending($item->subscription->account);
+    $new = Meteric::addAddon($item, priced(2000), group: 'ram', qty: 1, at: changeAt(), downgrade: DowngradePolicy::Refund);
 
     // only one active addon in the group
     expect(Addon::where('item_id', $item->id)->where('state', ItemState::Active->value)->count())->toBe(1);
-    // credit for the removed +1000 (−500) and charge for the new +2000 (1000)
-    expect(Charge::where('kind', LineKind::Credit->value)->where('origin_type', 'addon')->exists())->toBeTrue();
+    // credit note for the removed +1000 (500) and charge for the new +2000 (1000)
+    expect($invoice->fresh()->creditNotes()->sole()->amount_minor)->toBe(500)
+        ->and(Charge::where('origin_id', $new->id)->sole()->amount_minor)->toBe(1000);
 });
 
 it('prorates a configurable option (per-unit slots)', function () {

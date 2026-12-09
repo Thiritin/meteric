@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Meteric\Enums\DowngradePolicy;
 use Meteric\Enums\ItemState;
 use Meteric\Enums\LineKind;
 use Meteric\Facades\Meteric;
@@ -56,12 +57,16 @@ it('charges the prorated difference when an addon grows', function () {
 });
 
 it('credits the prorated difference when an addon shrinks', function () {
-    $addon = Meteric::addAddon(addonQtyItem(), addonQtyPrice(10, 'per_unit'), qty: 100, at: addonQtyAt());
+    $item = addonQtyItem();
+    $addon = Meteric::addAddon($item, addonQtyPrice(10, 'per_unit'), qty: 100, at: addonQtyAt());
+    $invoice = Meteric::invoicePending($item->subscription->account);
 
-    Meteric::setAddonQuantity($addon, 40, addonQtyAt());
+    Meteric::setAddonQuantity($addon, 40, addonQtyAt(), DowngradePolicy::Refund);
 
-    $credit = Charge::where('origin_id', $addon->id)->where('kind', LineKind::Credit->value)->sole();
-    expect($credit->amount_minor)->toBe(-300)
+    $note = $invoice->fresh()->creditNotes()->sole();
+    expect($note->amount_minor)->toBe(300) // 60 units at 10, half the period
+        ->and((int) $note->lines()->sum('net_minor'))->toBe(300)
+        ->and(Charge::where('kind', LineKind::Credit->value)->count())->toBe(0)
         ->and($addon->fresh()->quantity)->toBe(40.0);
 });
 

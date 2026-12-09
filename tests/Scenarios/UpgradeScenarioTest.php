@@ -6,11 +6,13 @@ use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Event;
 use Meteric\Enums\BillingMode;
+use Meteric\Enums\DowngradePolicy;
 use Meteric\Enums\PricingModel;
 use Meteric\Enums\UpgradePolicy;
 use Meteric\Events\InvoiceIssued;
 use Meteric\Events\SubscriptionRenewed;
 use Meteric\Facades\Meteric;
+use Meteric\Models\CreditNote;
 use Meteric\Models\MeterDimension;
 use Meteric\Models\Price;
 use Meteric\Support\Period;
@@ -184,3 +186,56 @@ it('changes a postpaid Server S plan mid-period, billing each price for the half
     'upgrade' => [1000, 2000],
     'downgrade' => [2000, 1000],
 ]);
+
+// Server M 20.00 deferred down to Server S, then upgraded to Server L 30.00 on Apr 16:
+// the upgrade bills half of 10.00 and replaces the queued downgrade, so May renews on L.
+it('drops a queued downgrade when Server M is upgraded at once', function () {
+    Story::at('2026-04-01');
+    $acme = Story::acme();
+    $sub = Meteric::subscribe()->account($acme)->add(Story::plan('Server M', 2000))->create();
+    Meteric::invoicePending($acme);
+
+    $item = Meteric::changePlan($sub->items->first(), Story::plan('Server S', 1000), DowngradePolicy::Defer, at: Story::at('2026-04-10'));
+    expect($item->hasPendingChange())->toBeTrue();
+
+    $item = Meteric::changePlan($item, Story::plan('Server L', 3000), upgrade: UpgradePolicy::Prorate, at: Story::at('2026-04-16'));
+    $upgrade = Meteric::invoicePending($acme);
+    Meteric::renew($sub->fresh(), Story::at('2026-05-01'));
+
+    expect($item->hasPendingChange())->toBeFalse()
+        ->and(Story::lines($upgrade))->toBe([['Server M', 'prorated', 500]])
+        ->and(Story::lines(Meteric::invoicePending($acme)))->toBe([['Server L', 'recurring', 3000]]);
+});
+
+it('refuses a plan change onto another billing cycle', function (string $from, string $to) {
+    Story::at('2026-01-01');
+    $acme = Story::acme();
+    $plans = ['month' => Story::plan('Server M', 2000), 'year' => Story::plan('Server M', 20000, 'year')];
+    $sub = Meteric::subscribe()->account($acme)->add($plans[$from])->create();
+    Meteric::invoicePending($acme);
+
+    expect(fn () => Meteric::changePlan($sub->items->first(), $plans[$to], DowngradePolicy::Refund, at: Story::at('2026-01-16')))
+        ->toThrow(InvalidArgumentException::class, 'switchTerm')
+        ->and($sub->items->first()->fresh()->price_id)->toBe($plans[$from]->id)
+        ->and(Meteric::invoicePending($acme))->toBeNull()
+        ->and(CreditNote::count())->toBe(0);
+})->with([
+    'monthly to yearly' => ['month', 'year'],
+    'yearly to monthly' => ['year', 'month'],
+]);
+
+// Nothing renewed Server M on May 1. An upgrade to Server L on May 11 first bills May at
+// 20.00, then 10.00 for the 21 of 31 days left: 6.77.
+it('renews a lagging Server M before prorating an upgrade from its own date', function () {
+    Story::at('2026-04-01');
+    $acme = Story::acme();
+    $sub = Meteric::subscribe()->account($acme)->add(Story::plan('Server M', 2000))->create();
+    Meteric::invoicePending($acme);
+
+    $item = Meteric::changePlan($sub->items->first(), Story::plan('Server L', 3000), at: Story::at('2026-05-11'));
+    $invoice = Meteric::invoicePending($acme);
+
+    expect(Story::lines($invoice))->toEqualCanonicalizing([['Server M', 'recurring', 2000], ['Server M', 'prorated', 677]])
+        ->and($invoice->total_minor)->toBe(2677)
+        ->and($item->current_period->label())->toBe('2026-05-01 to 2026-05-31');
+});

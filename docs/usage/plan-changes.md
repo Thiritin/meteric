@@ -25,6 +25,14 @@ changePlan(
 Pass the policy for the direction the change goes. An upgrade reads `$upgrade`, a
 downgrade reads `$downgrade`. The other argument is ignored.
 
+The new price must bill on the item's cycle. A price on another recurrence throws
+`InvalidArgumentException` naming `switchTerm()`, which is the cycle change (see
+[Term changes](#term-changes)). A renewal that is due at `$at` runs first, so the
+change is prorated from `$at` inside the period it happens in. Every change that
+takes effect immediately drops a deferred change still queued on the item.
+During a trial a change charges nothing and refunds nothing; the first paid
+period bills the plan the item is on when the trial ends.
+
 ## Upgrades
 
 `UpgradePolicy` (`Meteric\Enums\UpgradePolicy`) controls when the swap happens
@@ -38,7 +46,9 @@ and how it is billed.
 
 The default prorated upgrade settles the difference for the rest of the period
 as one `Prorated` line, rounded once. It writes no credit line for the unused old
-plan, so the invoice carries no negative line for money that is not paid back:
+plan, so the invoice carries no negative line for money that is not paid back.
+The discounts that already reduced the running period apply to the line as they
+did at renewal, and none spends a term:
 
 ```php
 // €10 → €20 plan, halfway through the month:
@@ -76,9 +86,8 @@ plan takes effect and what happens to the unused value of the higher plan.
 | Case | Effect |
 |------|--------|
 | `Defer` (default for contracts) | Keep the current tier until the paid period ends, then renew lower. The change is stored as a pending change and applied at renewal. |
-| `Discard` | Swap to the lower plan immediately. The unused value of the higher plan is forfeited, no credit, no refund. |
-| `Credit` | Swap immediately and settle the rest of the cycle as one pending line: the unused old value less the new plan's prorated remainder, a negative `credit` that lands on the next invoice. No money moves, no document. |
-| `Refund` | Swap immediately and issue a credit note for the net of the rest of the cycle (the unused old value less the new plan's prorated remainder) against the invoice that billed the current period. A `CreditNoteIssued` listener in your app performs the actual refund. |
+| `Discard` | Swap to the lower plan immediately. The unused value of the higher plan is forfeited. |
+| `Refund` | Swap immediately and return the net of the rest of the cycle (the unused old value less the new plan's prorated remainder) as line-level credit notes against the invoices that billed the current period. A `CreditNoteIssued` listener in your app decides what the note becomes. |
 
 ```php
 use Meteric\Enums\DowngradePolicy;
@@ -86,31 +95,26 @@ use Meteric\Enums\DowngradePolicy;
 // Keep the current tier until the paid period ends, then renew lower.
 Meteric::changePlan($item, $smallerPrice, DowngradePolicy::Defer);
 
-// Switch immediately, credit the unused value of the higher plan.
-Meteric::changePlan($item, $smallerPrice, DowngradePolicy::Credit);
-
 // Switch immediately, issue a credit note for the unused value.
 Meteric::changePlan($item, $smallerPrice, DowngradePolicy::Refund);
 ```
 
-`Credit` and `Refund` are the mirror of a prorated upgrade: the customer is on
-the cheaper plan for the rest of the cycle and pays for it. Downgrade a €30 plan
-to €10 halfway through the month and the figure is €15 unused less €5 owed, €10
-net, rounded once: `Credit` writes it as one pending `credit` line, `Refund`
-issues a credit note for it. Equal prices write nothing. The next renewal bills
-the new plan in full.
+`Refund` is the mirror of a prorated upgrade: the customer is on the cheaper plan
+for the rest of the cycle and pays for it. Downgrade a €30 plan to €10 halfway
+through the month and the figure is €15 unused less €5 owed, €10 net, rounded
+once. Equal prices write nothing. The next renewal bills the new plan in full.
 
-`Credit` and `Refund` differ in where the value goes. `Credit` writes a pending
-negative charge that reduces a later invoice: no money moves and no document is
-produced. `Refund` issues a credit note against the invoice that billed the
-current period, and a `CreditNoteIssued` listener in your app moves the money
-through your gateway or your own credit system. With nothing invoiced yet there
-is no invoice to credit, so `Refund` falls back to a pending credit line like
-`Credit`.
+The net is priced before discounts, so the note is reduced in the share the
+period's invoiced lines were discounted, and it is capped at what those lines and
+their invoice still hold after earlier notes. A note therefore never returns more
+than was collected for the period. With nothing invoiced for the period, or
+nothing left on it, no note is issued and the swap still happens.
 
-Refunds and any credit-balance or Guthaben handling live in your app, driven by
-events and hooks. This package issues the documents and fires the events; it does
-not return money or track a credit balance.
+Value going back to a customer is only ever a credit note against the invoice
+that billed it. Whether the note becomes a card refund, an account balance or
+something else is your app's decision, driven by events and hooks; this package
+issues the documents and fires the events, and it neither moves money nor keeps
+a credit balance.
 
 When you do not pass a downgrade policy, Meteric uses the product's policy
 (`config['downgrade']`), which itself defaults to `Defer`. The deferred change is
@@ -128,12 +132,8 @@ item is on. Nothing was charged when the change was queued, so nothing is revers
 
 ## Term changes
 
-`changePlan()` prorates inside the period it is in and leaves the term alone. A
-monthly customer moving to the yearly price mid-month would get the yearly
-amount prorated over the rest of their month, on a period that stays monthly:
-a price change, not a cycle change.
-
-`Meteric::switchTerm()` is the cycle change. It settles the running period and
+`changePlan()` prorates inside the period it is in and leaves the term alone, so
+it refuses a price on another cycle. `Meteric::switchTerm()` is the cycle change. It settles the running period and
 opens a new one from the switch instant on the new price's term:
 
 ```php
@@ -142,32 +142,32 @@ use Meteric\Facades\Meteric;
 $item = Meteric::switchTerm($item, $yearlyPrice);
 ```
 
-Three things happen, in this order:
+A renewal that is due at the switch instant runs first. Then three things
+happen, in this order:
 
 1. **The closing window's usage is rolled up.** Metered usage recorded between
    the period start and the switch is rated and billed with the period it
    belongs to, rather than carried into the new one where it would bill against
    a window it did not happen in.
-2. **What the closing window was billed and will not deliver comes back**, as one
-   `Unused <plan>` credit. The figure is the unused fraction of everything the
-   window billed: the period, its options, its addons and its discounts. It is
-   the whole billed value rather than the plan price alone because the new
-   period bills all of them again from the switch instant.
+2. **The unused value of the running period is settled** under the downgrade
+   policy. The value is the rest of the running period at today's rates, the
+   period with its options and addons before discounts. `Refund` returns it as
+   `Unused <plan>` credit notes in the same way as a
+   [refund downgrade](#downgrades), discount share and cap included, and
+   `Discard` forfeits it. An in-arrears period is billed for what it ran, so it
+   leaves nothing unused.
 3. **The new period is accrued whole** on the new term, `[at, at + term)`, with
    its options, addons and discounts.
 
-Pass `downgrade: DowngradePolicy::Discard` to skip step 2. The switch happens
-the same way and the unused part of the closing window is forfeited rather than
-credited. Left out, the policy is `meteric.proration.downgrade` (`credit`
-unless configured); `Defer` and `Refund` throw
-`InvalidArgumentException`, since a term switch that waits is a renewal rather
-than a switch.
+Left out, the policy is `meteric.proration.downgrade` (`discard` unless
+configured). `Defer` throws `InvalidArgumentException`, since a term switch that
+waits is a renewal rather than a switch.
 
 ```php
-Meteric::switchTerm($item, $yearlyPrice, downgrade: DowngradePolicy::Discard);
+Meteric::switchTerm($item, $yearlyPrice, downgrade: DowngradePolicy::Refund);
 ```
 
-Every figure is a pending charge, so nothing is invoiced until you invoice it:
+The new period is a pending charge, so nothing is invoiced until you invoice it:
 
 ```php
 Meteric::switchTerm($item, $yearlyPrice);
@@ -187,7 +187,7 @@ $preview = Meteric::previewTermSwitch($item, $yearlyPrice);
 
 $preview->closing;      // Period the running period is cut to
 $preview->opening;      // Period that opens on the new term
-$preview->unused;       // Money, the credit for the unused remainder
+$preview->unused;       // Money, what Refund would return for the remainder
 $preview->usage;        // Money, the closing window's rated usage
 $preview->usageLines;   // one entry per dimension: dimension, used, unit, amount_minor
 $preview->recurring;    // Money, the new period billed whole
@@ -201,18 +201,19 @@ active, has no period, is not moving between recurring prices, when the instant
 is outside the running period, or when a window inside the period that would
 open has already been billed.
 
-Usage rating, the unused credit and the new period's amount are the same
-calculations the switch then writes, so a preview shown to a customer and the
-invoice they get cannot disagree.
+`unused` is what a `Refund` switch would credit, whatever policy the switch then
+takes, and it is zero for an in-arrears item or when nothing of the period was
+invoiced. Usage rating, the unused amount and the new period's amount are the
+same calculations the switch then writes, so a preview shown to a customer and
+the documents they get cannot disagree.
 
-## Charges, not credit notes
+## Charges and credit notes
 
-Every proration credit and charge is a `pending` charge on the account. They
-appear on the next invoice. Under every policy except `Refund`, `changePlan()`
-issues no invoice and no credit-note document on its own. `Refund` is the one
-exception: it issues a credit note against the invoice that billed the current
-period and fires `CreditNoteIssued`. See [Credit notes and
-refunds](/usage/invoicing#credit-notes-and-refunds).
+Every proration charge is a `pending` charge on the account and appears on the
+next invoice. A change never writes a negative pending line for unused value.
+`Refund` is the only policy that returns value: it issues credit notes against
+the invoices that billed the current period and fires `CreditNoteIssued`. See
+[Credit notes and refunds](/usage/invoicing#credit-notes-and-refunds).
 
 Every charge a plan change writes carries `reason: Change` (`Meteric\Enums\ChargeReason`),
 stored on the row rather than only used to word the line. A host that exempts
@@ -258,7 +259,10 @@ Usage-based plans bill in arrears at the real rate. There is no prepaid value to
 prorate or forfeit, so `changePlan()` ignores the policies for any in-arrears
 item, `Defer` included: the price swaps at once and the change is rate-forward.
 A fixed in-arrears price bills the share of the period it ran at the change,
-and the new price bills the rest when the period ends.
+and the new price bills the rest when the period ends. A period billed in parts
+this way is discounted once across its parts: a fixed discount takes only what
+it has not yet taken in that period, and a one-term discount covers the whole
+period.
 Usage recorded before the change stays on the old plan's dimension and bills at
 the old rate when the window rolls up; usage after bills at the new one. See
 [Usage billing](/usage/usage-billing).

@@ -10,11 +10,11 @@ use Meteric\Support\Period;
 /**
  * What switchTerm() would do: the running period closed at the switch instant,
  * the period that opens on the new term, and the three figures that settle
- * between them. `unused` is what the closing window was billed and will not
- * deliver, written as a positive figure and charged as a credit. `usage` is the
- * closing window's metered usage, rated but not yet billed. `recurring` is the
- * new period billed whole. `total` is what all three come to: what the switch
- * puts on the customer's next invoice.
+ * between them. `unused` is what Refund returns by credit note for the rest
+ * of the closing window, as a positive figure, and Discard forfeits. `usage`
+ * is the closing window's metered usage, rated but not yet billed.
+ * `recurring` is the new period billed whole. `total` is what all three come
+ * to under Refund.
  */
 final readonly class TermSwitchPreview
 {

@@ -63,6 +63,17 @@ A renewal takes the discount off everything it bills for the item, its options
 and addons included. Only renewals spend a live discount, so a `Setup` target
 reduces a setup fee through `OrderBuilder::discount()` alone.
 
+A charge a change raises inside the running period (a prorated upgrade, an
+extension, an addon booking, an option or quantity increase) is discounted by the
+discounts that already reduced that period, as at renewal, and spends no term.
+An in-arrears period billed in parts is discounted once: a fixed discount takes
+only what it has not yet taken in that period, and a one-term discount keeps
+covering the whole period. A discount charge that spent a term records it in
+`metadata.term`, and voiding it with `voidInvoice($invoice, voidCharges: true)`
+gives the term back, since the period it discounted is written off. A refund
+under `DowngradePolicy::Refund` is reduced in the share the period was
+discounted, so it never returns more than was collected.
+
 `Meteric::cancelDiscount($discount)` stops one before its terms are spent.
 Periods already billed stay as billed.
 

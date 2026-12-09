@@ -25,13 +25,12 @@ use Meteric\Proration\Prorator;
 use Meteric\Support\Models;
 
 /**
- * Mid-cycle item mutations — addons, configurable options, quantity. Each change
- * is prorated over the item's remaining period and produces its own itemized
- * charge (or credit), so the invoice breakdown stays line-by-line.
- *
- * A reduction credits the unused value by default. Passing
- * DowngradePolicy::Discard drops the credit instead, so the unused value is
- * forfeited. Defer and Refund are plan-change policies and are refused here.
+ * Mid-cycle item mutations: addons, configurable options, quantity. An increase
+ * is prorated over the item's remaining period as its own itemized charge,
+ * discounted as the period was. A reduction takes $downgrade, null reading
+ * `meteric.proration.downgrade`: Discard forfeits the unused value, Refund
+ * returns it by credit note against the invoice that billed it. Defer is a
+ * plan-change policy and is refused here.
  */
 final class ItemManager
 {
@@ -39,11 +38,13 @@ final class ItemManager
         private Clock $clock,
         private Prorator $prorator,
         private ChargeAccruer $accruer,
+        private UnusedRefund $refund,
     ) {}
 
     /**
      * Book an addon. If it belongs to a group, the active one in that group is
-     * swapped out under $downgrade. Under Discard the swap is settled as one
+     * swapped out under $downgrade. Under Refund the replaced member's unused
+     * value is returned by credit note. Under Discard the swap is settled as one
      * difference, as an option change is: the new member is charged only what
      * it costs above the one it replaces for the rest of the cycle, and a
      * cheaper member costs nothing until the renewal.
@@ -51,16 +52,16 @@ final class ItemManager
     public function addAddon(SubscriptionItem $item, Price $price, ?string $group = null, float $qty = 1, ?CarbonImmutable $at = null, ?DowngradePolicy $downgrade = null): Addon
     {
         $at ??= $this->clock->now();
-        $this->accruer->settle($item, $at, ChargeReason::Change);
+        $this->catchUp($item, $at);
         $this->guardRelative($item, $price);
-        $credits = $this->credits($downgrade);
+        $discard = $this->policy($downgrade) === DowngradePolicy::Discard;
 
-        return DB::transaction(function () use ($item, $price, $group, $qty, $at, $downgrade, $credits): Addon {
+        return DB::transaction(function () use ($item, $price, $group, $qty, $at, $downgrade, $discard): Addon {
             $replaced = null;
 
             if ($group !== null) {
                 foreach ($item->addons()->where('group_key', $group)->where('state', ItemState::Active->value)->get() as $old) {
-                    if (! $credits) {
+                    if ($discard) {
                         $value = $this->prorate($item, $this->addonFull($item, $old->price, (float) $old->quantity), $at);
                         $replaced = $replaced === null ? $value : $replaced->plus($value);
                     }
@@ -115,19 +116,21 @@ final class ItemManager
         }
     }
 
-    /** Remove an addon mid-cycle, crediting the unused portion unless $downgrade discards it. */
+    /** Remove an addon mid-cycle. Its unused value is refunded or forfeited under $downgrade. */
     public function removeAddon(Addon $addon, ?CarbonImmutable $at = null, ?DowngradePolicy $downgrade = null): void
     {
-        $at ??= $this->clock->now();
-        $this->accruer->settle($addon->item, $at, ChargeReason::Change);
-        $item = $addon->item;
-        $price = $addon->price;
-        $full = $this->addonFull($item, $price, (float) $addon->quantity);
+        if ($addon->state !== ItemState::Active) {
+            throw new \InvalidArgumentException("Addon {$addon->id} is not active.");
+        }
 
-        if ($this->credits($downgrade)) {
-            $this->charge($item, 'addon', $addon->id, LineKind::Credit,
-                $this->prorate($item, $full, $at)->negated(),
-                'Removed '.($price->product->name ?? 'addon'), from: $at);
+        $at ??= $this->clock->now();
+        $item = $addon->item;
+        $this->catchUp($item, $at);
+        $price = $addon->price;
+
+        if ($this->policy($downgrade) === DowngradePolicy::Refund) {
+            $this->refund->issue($item, $this->prorate($item, $this->addonFull($item, $price, (float) $addon->quantity), $at),
+                'Removed '.($price->product->name ?? 'addon'));
         }
 
         $addon->forceFill(['state' => ItemState::Canceled])->save();
@@ -135,32 +138,31 @@ final class ItemManager
 
     /**
      * Change a booked addon's quantity. The difference between the two period
-     * totals is prorated over what is left of the cycle: a charge going up, a
-     * credit going down unless $downgrade discards it. A relative addon
+     * totals is prorated over what is left of the cycle: a charge going up,
+     * refunded or forfeited under $downgrade going down. A relative addon
      * ignores its quantity, so only the row changes.
      */
     public function setAddonQuantity(Addon $addon, float $qty, ?CarbonImmutable $at = null, ?DowngradePolicy $downgrade = null): Addon
     {
-        $at ??= $this->clock->now();
-        $this->accruer->settle($addon->item, $at, ChargeReason::Change);
-        $credits = $this->credits($downgrade);
-
         if ($addon->state !== ItemState::Active) {
             throw new \InvalidArgumentException("Addon {$addon->id} is not active.");
         }
 
-        return DB::transaction(function () use ($addon, $qty, $at, $credits): Addon {
+        $at ??= $this->clock->now();
+        $this->catchUp($addon->item, $at);
+        $refund = $this->policy($downgrade) === DowngradePolicy::Refund;
+
+        return DB::transaction(function () use ($addon, $qty, $at, $refund): Addon {
             $item = $addon->item;
             $price = $addon->price;
 
             if (! $price->isRelative()) {
                 $delta = $price->amountForQuantity($qty)->minus($price->amountForQuantity((float) $addon->quantity));
 
-                if ($delta->isPositive() || ($delta->isNegative() && $credits)) {
-                    $prorated = $this->prorate($item, $delta->abs(), $at);
-                    $up = $delta->isPositive();
-                    $this->charge($item, 'addon', $addon->id, $up ? LineKind::Addon : LineKind::Credit,
-                        $up ? $prorated : $prorated->negated(), $price->product->name ?? 'Addon', from: $at);
+                if ($delta->isPositive()) {
+                    $this->charge($item, 'addon', $addon->id, LineKind::Addon, $this->prorate($item, $delta, $at), $price->product->name ?? 'Addon', from: $at);
+                } elseif ($delta->isNegative() && $refund) {
+                    $this->refund->issue($item, $this->prorate($item, $delta->abs(), $at), $price->product->name ?? 'Addon');
                 }
             }
 
@@ -179,8 +181,8 @@ final class ItemManager
     public function setOption(SubscriptionItem $item, string $key, string $value, string $type, ?Price $price = null, float $qty = 1, ?CarbonImmutable $at = null, ?float $min = null, ?float $max = null, ?string $label = null, ?DowngradePolicy $downgrade = null): ItemOption
     {
         $at ??= $this->clock->now();
-        $this->accruer->settle($item, $at, ChargeReason::Change);
-        $credits = $this->credits($downgrade);
+        $this->catchUp($item, $at);
+        $refund = $this->policy($downgrade) === DowngradePolicy::Refund;
 
         if ($min !== null && $qty < $min) {
             throw new \InvalidArgumentException("Option {$key} quantity {$qty} is below the minimum {$min}.");
@@ -189,7 +191,7 @@ final class ItemManager
             throw new \InvalidArgumentException("Option {$key} quantity {$qty} is above the maximum {$max}.");
         }
 
-        return DB::transaction(function () use ($item, $key, $value, $type, $price, $qty, $at, $min, $max, $label, $credits): ItemOption {
+        return DB::transaction(function () use ($item, $key, $value, $type, $price, $qty, $at, $min, $max, $label, $refund): ItemOption {
             $existing = $item->options()->where('key', $key)->first();
             $oldQty = (float) ($existing->quantity ?? 0);
 
@@ -220,10 +222,10 @@ final class ItemManager
                 default => null,
             };
 
-            if ($delta !== null && ($delta->isPositive() || ($delta->isNegative() && $credits))) {
-                $prorated = $this->prorate($item, $delta->abs(), $at);
-                $up = $delta->isPositive();
-                $this->charge($item, 'item_option', $option->id, $up ? LineKind::Option : LineKind::Credit, $up ? $prorated : $prorated->negated(), ucfirst($key), from: $at);
+            if ($delta?->isPositive()) {
+                $this->charge($item, 'item_option', $option->id, LineKind::Option, $this->prorate($item, $delta, $at), ucfirst($key), from: $at);
+            } elseif ($delta?->isNegative() && $refund) {
+                $this->refund->issue($item, $this->prorate($item, $delta->abs(), $at), ucfirst($key));
             }
 
             return $option;
@@ -247,21 +249,25 @@ final class ItemManager
         );
     }
 
-    /** Change the base quantity of an item, prorating the difference. A decrease credits unless $downgrade discards it. */
+    /**
+     * Change the base quantity of an item. The difference between the two
+     * period totals, so tiers price both sides, is prorated over what is left
+     * of the cycle: charged going up, refunded or forfeited under $downgrade
+     * going down.
+     */
     public function setQuantity(SubscriptionItem $item, float $newQty, ?CarbonImmutable $at = null, ?DowngradePolicy $downgrade = null): SubscriptionItem
     {
         $at ??= $this->clock->now();
-        $this->accruer->settle($item, $at, ChargeReason::Change);
-        $delta = $newQty - (float) $item->quantity;
-        $credits = $this->credits($downgrade);
+        $this->catchUp($item, $at);
+        $refund = $this->policy($downgrade) === DowngradePolicy::Refund;
 
-        return DB::transaction(function () use ($item, $newQty, $delta, $at, $credits): SubscriptionItem {
-            if ($delta > 0 || ($delta < 0 && $credits)) {
-                $deltaFull = $item->price->amountFor(abs($delta));
-                $prorated = $this->prorate($item, $deltaFull, $at);
-                $amount = $delta > 0 ? $prorated : $prorated->negated();
-                $kind = $delta > 0 ? LineKind::Prorated : LineKind::Credit;
-                $this->charge($item, 'subscription_item', $item->id, $kind, $amount, 'Quantity change', from: $at);
+        return DB::transaction(function () use ($item, $newQty, $at, $refund): SubscriptionItem {
+            $delta = $item->price->amountFor($newQty)->minus($item->price->amountFor((float) $item->quantity));
+
+            if ($delta->isPositive()) {
+                $this->charge($item, 'subscription_item', $item->id, LineKind::Prorated, $this->prorate($item, $delta, $at), 'Quantity change', from: $at);
+            } elseif ($delta->isNegative() && $refund) {
+                $this->refund->issue($item, $this->prorate($item, $delta->abs(), $at), 'Quantity change');
             }
 
             $item->forceFill(['quantity' => $newQty])->save();
@@ -270,23 +276,38 @@ final class ItemManager
         });
     }
 
-    /** Whether a reduction writes a credit. Null reads `meteric.proration.downgrade`. */
-    private function credits(?DowngradePolicy $policy): bool
+    /** The policy a reduction takes. Null reads `meteric.proration.downgrade`. */
+    private function policy(?DowngradePolicy $policy): DowngradePolicy
     {
         $policy ??= DowngradePolicy::configured();
 
-        return match ($policy) {
-            DowngradePolicy::Credit => true,
-            DowngradePolicy::Discard => false,
-            default => throw new \InvalidArgumentException("Item changes take Credit or Discard, not {$policy->value}."),
-        };
+        if (! in_array($policy, [DowngradePolicy::Discard, DowngradePolicy::Refund], true)) {
+            throw new \InvalidArgumentException("Item changes take Discard or Refund, not {$policy->value}.");
+        }
+
+        return $policy;
+    }
+
+    /**
+     * A renewal that is due runs first, so the change lands in the period it
+     * happens in; then an in-arrears item bills what it delivered up to $at.
+     */
+    private function catchUp(SubscriptionItem $item, CarbonImmutable $at): void
+    {
+        if ($item->current_period !== null && $item->current_period->end <= $at) {
+            app(SubscriptionManager::class)->renew($item->subscription, $at);
+            $item->refresh();
+        }
+
+        $this->accruer->settle($item, $at, ChargeReason::Change);
     }
 
     private function prorate(SubscriptionItem $item, Money $full, CarbonImmutable $at): Money
     {
         // In arrears a change bills nothing now: settle() charged the old setup up to
-        // $at, and the period end bills the new one from there.
-        if ($this->accruer->inArrears($item)) {
+        // $at, and the period end bills the new one from there. A trial has billed
+        // nothing, and its first period bills the item as it then stands.
+        if ($this->accruer->inArrears($item) || $item->subscription->onTrialAt($at)) {
             return $full->multipliedBy(0);
         }
 
@@ -309,7 +330,7 @@ final class ItemManager
             return;
         }
 
-        Charge::pendingForItem($item, [
+        $charge = Charge::pendingForItem($item, [
             ...($covers && $from !== null ? ['metadata' => ['from' => $from->toIso8601String()]] : []),
             'origin_type' => $originType,
             'origin_id' => $originId,
@@ -321,5 +342,9 @@ final class ItemManager
             'covers' => $covers ? $item->current_period : null,
             'idempotency_key' => 'item_'.Str::uuid()->toString(),
         ], ChargeReason::Change);
+
+        if ($covers) {
+            $this->accruer->discountChange($item, [$charge]);
+        }
     }
 }

@@ -48,9 +48,11 @@ no invoice. The unpaid invoice that triggered the suspension still stands. A
 `past_due` subscription keeps billing, which is what you want for contracts you
 intend to dun rather than cut off.
 
-`resume()` starts a fresh cycle from the resume date and bills it. The paused gap
-is forgiven, so a customer is not back-billed for time the service was off, and
-renewals continue from the new cycle. Pass an instant to resume at a specific
+`resume()` starts a fresh cycle from the resume date and bills it. Where an
+already paid period still runs past the resume date, only the part of the new
+cycle after the paid window is billed, as one `Prorated` line, so paid time is
+never billed twice. The paused gap is forgiven, so a customer is not back-billed
+for time the service was off, and renewals continue from the new cycle. Pass an instant to resume at a specific
 time: `Meteric::resume($subscription, $at)`.
 
 Suspension works at the subscription and item level, not the addon. Addons and

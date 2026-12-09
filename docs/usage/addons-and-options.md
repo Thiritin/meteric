@@ -1,8 +1,9 @@
 # Addons and options
 
-Addons and options are mid-cycle changes to a subscription item. Each one
-prorates over the item's remaining period and produces its own itemized charge
-or credit, so the invoice breakdown stays line by line.
+Addons and options are mid-cycle changes to a subscription item. An increase
+prorates over the item's remaining period as its own itemized charge, so the
+invoice breakdown stays line by line, and a reduction is settled under a
+[downgrade policy](#reductions-discard-or-refund).
 
 ## Addons
 
@@ -26,12 +27,12 @@ price with the item's interval, a yearly price on a yearly item.
 ### Groups
 
 Pass a `group` to make addons mutually exclusive within that group. Booking a
-new addon in a group removes the active one first, with a prorated credit for its
-unused portion.
+new addon in a group removes the active one first, its unused portion settled
+under the downgrade policy.
 
 ```php
-// Switch the backup tier: the old one in the "backup" group is credited out,
-// the new one is charged, both prorated over the remaining period.
+// Switch the backup tier: the old one in the "backup" group is removed and
+// the new one is charged, prorated over the remaining period.
 Meteric::addAddon($item, $backupSilver, group: 'backup');
 Meteric::addAddon($item, $backupGold, group: 'backup');
 ```
@@ -53,7 +54,7 @@ $addon = Meteric::setAddonQuantity($addon, 160); // charges 60 GB for the rest o
 The difference between the two period totals
 (`amountForQuantity(new) - amountForQuantity(old)`) is prorated over what is left of
 the period, so tiers, allowances and caps are honoured. Growing books a charge of kind
-`addon`, shrinking a `credit`. Later renewals bill the new quantity. A relative addon
+`addon`; shrinking is refunded or forfeited under the downgrade policy. Later renewals bill the new quantity. A relative addon
 ignores its quantity, so only the row changes and nothing is charged. An addon that is
 no longer active throws `InvalidArgumentException`.
 
@@ -91,8 +92,8 @@ usage or metered base, or with a currency that does not match the base, throws
 `InvalidArgumentException`.
 
 The invoice line description reads like "20% of VPS XL", and the line's unit
-price shows the computed amount. `Meteric::removeAddon($addon)` credits the
-prorated unused part, the same as any other addon.
+price shows the computed amount. `Meteric::removeAddon($addon)` settles the
+prorated unused part under the downgrade policy, the same as any other addon.
 
 ## Options
 
@@ -141,9 +142,10 @@ setOption(
 
 Meteric prorates the *delta* between what the option cost and what it now costs
 for the current cycle. Raising slots from 16 to 32 charges the prorated 16-slot
-increase; lowering it credits the prorated difference. The old total is read off
-the price the option was actually on, so a `choice` option whose value moves from
-a free one to a paid one is charged, and moving back credits the unused part.
+increase; lowering it settles the prorated difference under the downgrade
+policy. The old total is read off the price the option was actually on, so a
+`choice` option whose value moves from a free one to a paid one is charged, and
+moving back settles the unused part the same way.
 With no price on either side the option is stored without a charge, useful for
 `choice` and `toggle` settings that do not change the bill. Read a toggle back
 with `$option->boolValue()`.
@@ -436,47 +438,63 @@ Meteric::setOption($item, 'slots', '32', 'quantity', $slotPrice, qty: 32);
 ## Quantity
 
 To change the base quantity of the item itself (not an option), use
-`setQuantity()`. It prorates the difference like an option does.
+`setQuantity()`. It prices the change as `amountFor(new) - amountFor(old)`, so
+tiers price both sides, and prorates the difference like an option does.
 
 ```php
 $item = Meteric::setQuantity($item, 5); // from 3 → 5, prorated increase charged
 ```
 
-Increasing quantity books a prorated charge; decreasing books a prorated credit.
-The item's `quantity` is updated either way.
+Increasing quantity books a prorated charge; decreasing is settled under the
+downgrade policy. The item's `quantity` is updated either way.
 
-## Reductions without a credit
+## Reductions: Discard or Refund
 
 Every call above that can lower what an item costs takes a trailing
 `?DowngradePolicy $downgrade` argument: `addAddon` (for the group member it swaps
 out), `removeAddon`, `setAddonQuantity`, `setOption`, `chooseOption` and
 `setQuantity`. Left out, it is the `meteric.proration.downgrade` config value,
-`credit` unless set, and the reduction books the prorated credit described
-above. A host that never credits sets it to `discard`, so a call that names no
-policy forfeits too. `DowngradePolicy::Discard` makes the change at once and
-books no credit, so the unused value of the higher amount is forfeited. Increases
-are charged the same under either policy.
+`discard` unless set.
+
+- `DowngradePolicy::Discard` makes the change at once and forfeits the unused
+  value of the higher amount.
+- `DowngradePolicy::Refund` makes the change at once and returns the prorated
+  unused value as line-level credit notes against the invoices that billed the
+  running period, reduced in the share those lines were discounted and capped at
+  what they still hold. With nothing invoiced, or nothing left, no note is
+  issued and the change still happens. See
+  [refund downgrades](/usage/plan-changes#downgrades).
+
+Increases are charged the same under either policy. An increase is discounted by
+the discounts that already reduced the running period, as at renewal, and none
+spends a term.
 
 A group swap under `Discard` is settled as one difference, as an option change
 is. Swapping up charges the new member only what it costs above the one it
 replaces for the rest of the cycle. Swapping down charges nothing until the
-renewal bills the cheaper member. Under `Credit` the replaced member is credited
-and the new one charged in full.
+renewal bills the cheaper member. Under `Refund` the replaced member's unused
+value is returned by credit note and the new one is charged in full.
 
 ```php
 use Meteric\Enums\DowngradePolicy;
 
-Meteric::removeAddon($addon, downgrade: DowngradePolicy::Discard);
+Meteric::removeAddon($addon, downgrade: DowngradePolicy::Refund);
 Meteric::chooseOption($item, $smallerValue, downgrade: DowngradePolicy::Discard);
 ```
 
-`Defer` and `Refund` belong to plan changes and throw `InvalidArgumentException`
-here: an item change has no renewal to wait for and no document of its own.
+`Defer` belongs to plan changes and throws `InvalidArgumentException` here: an
+item change has no renewal to wait for. `removeAddon()` on an addon that is not
+active throws `InvalidArgumentException`.
+
+A renewal that is due at the change instant runs first, so the change is
+prorated inside the period it happens in. During a trial an item change charges
+nothing and refunds nothing, and the first paid period bills the item as it
+stands when the trial ends.
 
 ## When the change is billed
 
-All of these write `pending` charges and credits with the item's current period
-as their `covers` window. They appear on the next [invoice](/usage/invoicing)
+All of these write `pending` charges with the item's current period as their
+`covers` window. They appear on the next [invoice](/usage/invoicing)
 for the account. Nothing is charged to a card here, Meteric accrues; your
 invoice driver and gateway settle.
 

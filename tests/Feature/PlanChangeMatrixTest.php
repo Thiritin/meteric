@@ -100,7 +100,7 @@ it('upgrading the base keeps options and addons recurring next cycle', function 
         ->and($july->where('kind', LineKind::Addon->value)->where('amount_minor', 300)->count())->toBe(1);
 });
 
-it('credit downgrade credits the base and leaves the option recurring', function () {
+it('refund downgrade credits the base and leaves the option recurring', function () {
     $acc = pcmAccount();
     $large = pcmPlan(3000);
     $small = pcmPlan(1000);
@@ -108,12 +108,12 @@ it('credit downgrade credits the base and leaves the option recurring', function
     $sub = $item->subscription;
 
     Meteric::setOption($item, 'slots', '2', OptionType::Quantity->value, pcmExtra($large->product_id, 'option', 200), 2, CarbonImmutable::parse('2026-06-02Z'));
-    Meteric::changePlan($item->fresh()->setRelation('subscription', $sub)->setRelation('price', $large), $small, DowngradePolicy::Credit, at: CarbonImmutable::parse('2026-06-16Z'));
+    $invoice = Meteric::invoicePending($acc);
+    Meteric::changePlan($item->fresh()->setRelation('subscription', $sub)->setRelation('price', $large), $small, DowngradePolicy::Refund, at: CarbonImmutable::parse('2026-06-16Z'));
 
-    $credits = Charge::where('subscription_id', $sub->id)->where('kind', LineKind::Credit->value)->get();
     expect($item->fresh()->price_id)->toBe($small->id)
-        ->and($credits)->toHaveCount(1)
-        ->and($credits->first()->amount_minor)->toBeLessThan(0)        // unused large, negative
+        ->and($invoice->fresh()->creditNotes()->sole()->amount_minor)->toBe(1000) // 15.00 unused large less 5.00 small
+        ->and(Charge::where('kind', LineKind::Credit->value)->count())->toBe(0)
         ->and($item->options()->where('key', 'slots')->exists())->toBeTrue();
 
     // Next cycle still bills the option.
@@ -143,21 +143,23 @@ it('produces an itemized, readable invoice across base, option and addon', funct
         ->and($lines->firstWhere('kind', LineKind::Addon))->not->toBeNull();
 });
 
-it('credit downgrade nets the unused old value against the new remainder', function () {
+it('refund downgrade nets the unused old value against the new remainder', function () {
     $acc = pcmAccount();
     $large = pcmPlan(3000);
     $small = pcmPlan(1000);
     $item = pcmItem($acc, $large);
     $sub = $item->subscription;
 
-    // Halfway through June: 15.00 of the large plan unused, 5.00 of the small plan owed.
-    Meteric::changePlan($item, $small, DowngradePolicy::Credit, at: CarbonImmutable::parse('2026-06-16Z'));
+    $invoice = Meteric::invoicePending($acc);
 
-    $lines = Charge::where('subscription_id', $sub->id)->whereIn('kind', [LineKind::Credit->value, LineKind::Prorated->value])->get();
-    expect($lines)->toHaveCount(1)
-        ->and($lines->first()->kind)->toBe(LineKind::Credit)
-        ->and($lines->first()->amount_minor)->toBe(-1000)
-        ->and($lines->first()->description)->toBe('Downgrade to VPS 1000')
+    // Halfway through June: 15.00 of the large plan unused, 5.00 of the small plan owed.
+    Meteric::changePlan($item, $small, DowngradePolicy::Refund, at: CarbonImmutable::parse('2026-06-16Z'));
+
+    $note = $invoice->fresh()->creditNotes()->sole();
+    expect($note->lines)->toHaveCount(1)
+        ->and($note->lines->first()->net_minor)->toBe(1000)
+        ->and($note->reason)->toBe('Downgrade to VPS 1000')
+        ->and(Charge::where('subscription_id', $sub->id)->whereIn('kind', [LineKind::Credit->value, LineKind::Prorated->value])->count())->toBe(0)
         ->and($item->fresh()->price_id)->toBe($small->id);
 
     // July renews at the small rate.
@@ -165,15 +167,17 @@ it('credit downgrade nets the unused old value against the new remainder', funct
     expect(pcmJuly($sub)->where('kind', LineKind::Recurring->value)->first()->amount_minor)->toBe(1000);
 });
 
-it('credit downgrade to an equal price writes no line', function () {
+it('refund downgrade to an equal price writes no line', function () {
     $acc = pcmAccount();
     $a = pcmPlan(2000);
     $b = pcmPlan(2000);
     $item = pcmItem($acc, $a);
+    Meteric::invoicePending($acc);
 
-    Meteric::changePlan($item, $b, DowngradePolicy::Credit, at: CarbonImmutable::parse('2026-06-16Z'));
+    Meteric::changePlan($item, $b, DowngradePolicy::Refund, at: CarbonImmutable::parse('2026-06-16Z'));
 
     expect(Charge::whereIn('kind', [LineKind::Credit->value, LineKind::Prorated->value])->count())->toBe(0)
+        ->and(CreditNote::count())->toBe(0)
         ->and($item->fresh()->price_id)->toBe($b->id);
 });
 
@@ -194,7 +198,7 @@ it('refund downgrade credits the net of the remainder by credit note', function 
         ->and($item->fresh()->price_id)->toBe($small->id);
 });
 
-it('refund downgrade with nothing invoiced writes the net as a pending credit', function () {
+it('refund downgrade with nothing invoiced swaps with no credit', function () {
     $acc = pcmAccount();
     $large = pcmPlan(3000);
     $small = pcmPlan(1000);
@@ -202,12 +206,12 @@ it('refund downgrade with nothing invoiced writes the net as a pending credit', 
 
     Meteric::changePlan($item, $small, DowngradePolicy::Refund, at: CarbonImmutable::parse('2026-06-16Z'));
 
-    $credit = Charge::where('kind', LineKind::Credit->value)->firstOrFail();
-    expect($credit->amount_minor)->toBe(-1000)
+    expect($item->fresh()->price_id)->toBe($small->id)
+        ->and(Charge::where('kind', LineKind::Credit->value)->count())->toBe(0)
         ->and(CreditNote::count())->toBe(0);
 });
 
-it('a prorated upgrade and a credited downgrade are both tagged reason Change, not Renewal', function () {
+it('a prorated upgrade is tagged reason Change, not Renewal, and a refunded downgrade writes no charge', function () {
     $acc = pcmAccount();
     $small = pcmPlan(1000);
     $large = pcmPlan(3000);
@@ -220,10 +224,10 @@ it('a prorated upgrade and a credited downgrade are both tagged reason Change, n
     expect($proration->reason)->toBe(ChargeReason::Change);
 
     $item2 = pcmItem($acc, $large);
-    Meteric::changePlan($item2, $small, DowngradePolicy::Credit, at: CarbonImmutable::parse('2026-06-16Z'));
+    Meteric::invoicePending($acc);
+    Meteric::changePlan($item2, $small, DowngradePolicy::Refund, at: CarbonImmutable::parse('2026-06-16Z'));
 
-    $credit = Charge::where('subscription_id', $item2->subscription_id)->where('kind', LineKind::Credit->value)->firstOrFail();
-    expect($credit->reason)->toBe(ChargeReason::Change);
+    expect(Charge::where('subscription_id', $item2->subscription_id)->where('reason', ChargeReason::Change->value)->count())->toBe(0);
 
     // The next renewal, by contrast, is Renewal: a bought period, not a change.
     Meteric::renew($sub->fresh(), CarbonImmutable::parse('2026-07-02Z'));

@@ -12,6 +12,7 @@ use Meteric\Enums\OptionType;
 use Meteric\Facades\Meteric;
 use Meteric\Models\BillingAccount;
 use Meteric\Models\Charge;
+use Meteric\Models\CreditNote;
 use Meteric\Models\Price;
 use Meteric\Models\Product;
 use Meteric\Models\SubscriptionItem;
@@ -57,12 +58,14 @@ it('removes an addon without a credit under Discard', function () {
     expect($addon->fresh()->state)->toBe(ItemState::Canceled)->and(drCredits())->toBe(0);
 });
 
-it('still credits a removed addon by default', function () {
+it('forfeits a removed addon by default', function () {
     $addon = Meteric::addAddon(drItem(), drPrice(1000), at: drAt());
 
     Meteric::removeAddon($addon, drAt());
 
-    expect(drCredits())->toBe(1);
+    expect($addon->fresh()->state)->toBe(ItemState::Canceled)
+        ->and(drCredits())->toBe(0)
+        ->and(CreditNote::count())->toBe(0);
 });
 
 it('swaps a group addon without crediting the old one under Discard', function () {
@@ -133,7 +136,7 @@ it('switches term without the unused credit under Discard', function () {
 it('refuses a plan-change policy on an item change', function () {
     $addon = Meteric::addAddon(drItem(), drPrice(1000), at: drAt());
 
-    Meteric::removeAddon($addon, drAt(), DowngradePolicy::Refund);
+    Meteric::removeAddon($addon, drAt(), DowngradePolicy::Defer);
 })->throws(InvalidArgumentException::class);
 
 it('forfeits every unnamed reduction when the configured default is discard', function () {

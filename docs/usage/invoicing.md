@@ -352,7 +352,8 @@ separate charges, tied together by two fields:
   same `line_group`. Account-level charges with no item have a null `line_group`.
 - `kind`: a `LineKind`. `$charge->kind->isBaseLine()` returns true for `Recurring`,
   `Prorated`, `FullPeriod`, and `OneOff`, and false for `Option`, `Addon`, `Setup`,
-  `Usage`, `Discount`, and `Credit`.
+  `Usage`, `Discount`, and `Credit`. Nothing writes `Credit`; it stays in the enum
+  so stored charges and lines that carry it still read.
 
 Group the charges by `line_group` to reconstruct a product, then pick the base line
 as the parent:
@@ -547,6 +548,11 @@ zero settles it and fires `InvoicePaid` with a null `payment` and the note as
 `creditNote`. The `CreditNote` model carries `amount_minor` (net), `tax_minor`
 (mirrored), `currency`, `number`, `reason`, `metadata` and `state`, and `gross()`.
 
+A reduction under `DowngradePolicy::Refund` issues line-level notes against the
+invoices that billed the item's running period; see
+[refund downgrades](/usage/plan-changes#downgrades). What a note becomes, a card
+refund or an account balance, is your app's decision.
+
 ### Credit note lines
 
 A single net amount is taxed at the invoice's blended rate. To reverse specific
@@ -624,7 +630,9 @@ real work. It is the wrong thing for a cancellation where the work itself is
 written off: pass `voidCharges: true` and the charges are set to `void` instead,
 so nothing comes back on a later invoice. Either way a charge stays put if it
 still has a line on another non-void invoice (a re-issued copy), or if it is
-settled or soft-deleted. To re-bill onto a corrected document, copy the invoice
+settled or soft-deleted. A discount charge that spent a term (`metadata.term`)
+gives that term back when voided with its charges, since the period it
+discounted is written off. To re-bill onto a corrected document, copy the invoice
 first so the charges keep a live line, then void the original. See
 [Copy and re-issue](#copy-and-re-issue).
 
@@ -773,7 +781,9 @@ them would strand them pending for ever.
 **`invoicePending` is unaffected**, and that is deliberate: it issues *the* pending
 pool as one document by definition and returns that one invoice. A caller that
 asks for one invoice gets one. The split is a property of billing everything that
-is pending, which is what `invoiceAllPending` does.
+is pending, which is what `invoiceAllPending` does. Paying or confirming an
+[order](/usage/orders) is separate again: its invoice holds only the new
+subscription's charges, and other pending charges of the account stay pending.
 
 The pool is read and locked once for the whole split, so two concurrent runs
 cannot bill the same charge onto two documents - the same guarantee

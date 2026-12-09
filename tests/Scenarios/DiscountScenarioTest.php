@@ -161,3 +161,88 @@ it('discounts the running period of a postpaid item, which has not been billed y
         ->and($may->total_minor)->toBe(800)
         ->and(dsScenarioLines(Meteric::invoicePending($acme)))->toBe([['Server S', 'recurring', 1000]]);
 });
+
+/** Server M 20.00 under a forever 50% from April, its April invoice issued. */
+function dsHalfOff(): array
+{
+    Story::at('2026-03-01');
+    $acme = Story::acme();
+    $sub = Meteric::subscribe()->account($acme)->add(Story::plan('Server M', 2000))->create();
+    Meteric::invoicePending($acme);
+    Meteric::applyDiscount($sub->items->first(), DiscountSpec::percent('50', 'HALF'));
+    Meteric::renew($sub->fresh(), Story::at('2026-04-01'));
+    expect(Meteric::invoicePending($acme)->total_minor)->toBe(1000);
+
+    return [$acme, $sub->fresh()->items->first()];
+}
+
+// Up to Server L 40.00 on Apr 16: half of the 20.00 difference is 10.00, at 50% off 5.00.
+it('takes the running discount off a mid-period upgrade', function () {
+    [$acme, $item] = dsHalfOff();
+
+    Meteric::changePlan($item, Story::plan('Server L', 4000), at: Story::at('2026-04-16'));
+    $invoice = Meteric::invoicePending($acme);
+
+    expect(dsScenarioLines($invoice))->toBe([['Upgrade Server L', 'prorated', 1000], ['HALF', 'discount', -500]])
+        ->and($invoice->total_minor)->toBe(500)
+        ->and(Discount::sole()->terms_used)->toBe(1);
+});
+
+// A 10.00 backup slot booked Apr 16 bills half the month, 5.00, at 50% off 2.50.
+it('takes the running discount off an addon booked mid-period', function () {
+    [$acme, $item] = dsHalfOff();
+    $slot = Story::plan('Backup slot', 1000, product: Story::product('Backup slot', attributes: ['type' => 'addon']));
+
+    Meteric::addAddon($item, $slot, at: Story::at('2026-04-16'));
+    $invoice = Meteric::invoicePending($acme);
+
+    expect(dsScenarioLines($invoice))->toBe([['Backup slot', 'addon', 500], ['HALF', 'discount', -250]])
+        ->and($invoice->total_minor)->toBe(250);
+});
+
+// Postpaid Server S 30.00 moved to Server M 60.00 on Apr 16 bills April in two parts:
+// 15.00 then 30.00. A fixed 10.00 off comes off April once; a one-term 50% covers both
+// parts, 7.50 and 15.00, and is spent once.
+it('discounts a postpaid period billed in two parts once', function (DiscountSpec $spec, array $offs) {
+    Story::at('2026-04-01');
+    $acme = Story::acme();
+    $sub = Meteric::subscribe()->account($acme)
+        ->add(Story::plan('Server S', 3000, mode: BillingMode::InArrears))->create();
+    $discount = Meteric::applyDiscount($sub->items->first(), $spec);
+
+    Meteric::changePlan($sub->items->first(), Story::plan('Server M', 6000, mode: BillingMode::InArrears), at: Story::at('2026-04-16'));
+    Meteric::renew($sub->fresh(), Story::at('2026-05-01'));
+    $invoice = Meteric::invoicePending($acme);
+
+    $off = $invoice->lines()->where('kind', LineKind::Discount->value)->orderBy('sort')->pluck('amount_minor')->map(fn ($a) => (int) $a)->all();
+
+    expect($off)->toBe($offs)
+        ->and($invoice->total_minor)->toBe(4500 + array_sum($offs))
+        ->and($discount->fresh()->terms_used)->toBe(1);
+})->with([
+    'fixed 10.00' => [DiscountSpec::fixed(1000, 'EUR', 'TENOFF'), [-1000]],
+    'one-term 50%' => [DiscountSpec::percent('50', 'HALF', terms: 1), [-750, -1500]],
+]);
+
+// April billed 10.00 less a one-term 20%. Voiding April with its charges writes the period
+// off, so the term comes back and May takes the 2.00 off instead.
+it('gives a one-term discount back when the invoice that spent it is voided with its charges', function () {
+    Story::at('2026-03-01');
+    $acme = Story::acme();
+    $sub = Meteric::subscribe()->account($acme)->add(Story::plan('Server S', 1000))->create();
+    Meteric::invoicePending($acme);
+    $discount = Meteric::applyDiscount($sub->items->first(), DiscountSpec::percent('20', 'WELCOME20', terms: 1));
+    Meteric::renew($sub->fresh(), Story::at('2026-04-01'));
+    $april = Meteric::invoicePending($acme);
+    expect($april->total_minor)->toBe(800)
+        ->and($discount->fresh()->state)->toBe(DiscountState::Exhausted);
+
+    Meteric::voidInvoice($april, voidCharges: true);
+    $restored = $discount->fresh();
+    Meteric::renew($sub->fresh(), Story::at('2026-05-01'));
+    $may = Meteric::invoicePending($acme);
+
+    expect([$restored->state, $restored->terms_used])->toBe([DiscountState::Active, 0])
+        ->and(dsScenarioLines($may))->toBe([['Server S', 'recurring', 1000], ['WELCOME20', 'discount', -200]])
+        ->and($discount->fresh()->state)->toBe(DiscountState::Exhausted);
+});

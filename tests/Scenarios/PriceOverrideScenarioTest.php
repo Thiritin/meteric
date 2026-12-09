@@ -3,9 +3,11 @@
 declare(strict_types=1);
 
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Meteric\Enums\DowngradePolicy;
 use Meteric\Enums\PriceScope;
 use Meteric\Exceptions\AccrualNotRepriceable;
 use Meteric\Facades\Meteric;
+use Meteric\Models\CreditNote;
 use Meteric\Models\Subscription;
 use Meteric\Tests\Scenarios\Story;
 
@@ -80,10 +82,11 @@ it('drops the override when Server S switches to the yearly term', function () {
     Meteric::invoicePending($acme);
     $yearly = Story::plan('Server S', 10000, 'year', product: $serverS->product);
 
-    $item = Meteric::switchTerm($item, $yearly, Story::at('2026-04-16'));
+    $item = Meteric::switchTerm($item, $yearly, Story::at('2026-04-16'), DowngradePolicy::Refund);
 
-    // Half of the 6.00 billed for April comes back.
-    expect(Story::lines(Meteric::invoicePending($acme)))->toBe([['Server S', 'recurring', 10000], ['Server S', 'credit', -300]])
+    // Half of the 6.00 billed for April comes back by credit note.
+    expect(Story::lines(Meteric::invoicePending($acme)))->toBe([['Server S', 'recurring', 10000]])
+        ->and((int) CreditNote::sum('amount_minor'))->toBe(300)
         ->and($item->price_override_id)->toBeNull()
         ->and($item->price->id)->toBe($yearly->id)
         ->and(overrideRenew($sub, '2027-04-16'))->toBe([['Server S', 'recurring', 10000]]);

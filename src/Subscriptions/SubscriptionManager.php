@@ -10,6 +10,7 @@ use Carbon\CarbonInterval;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Meteric\Anchoring\BillingPlan;
+use Meteric\Anchoring\PeriodPlanner;
 use Meteric\Anchoring\PlannedPeriod;
 use Meteric\Charges\ChargeAccruer;
 use Meteric\Contracts\Clock;
@@ -32,11 +33,9 @@ use Meteric\Events\SubscriptionResumed;
 use Meteric\Exceptions\PeriodNotRebasable;
 use Meteric\Exceptions\TermNotSwitchable;
 use Meteric\Exceptions\WithinMinimumTerm;
-use Meteric\Meteric;
 use Meteric\Models\BillingPeriod;
 use Meteric\Models\Charge;
 use Meteric\Models\Invoice;
-use Meteric\Models\InvoiceLine;
 use Meteric\Models\Price;
 use Meteric\Models\Subscription;
 use Meteric\Models\SubscriptionItem;
@@ -53,6 +52,8 @@ final class SubscriptionManager
         private Prorator $prorator,
         private ChargeAccruer $accruer,
         private UsageRollup $usage,
+        private UnusedRefund $refund,
+        private PeriodPlanner $planner,
     ) {}
 
     /**
@@ -75,7 +76,11 @@ final class SubscriptionManager
         $created = DB::transaction(function () use ($sub, $at, &$created): array {
             foreach ($sub->items()->where('state', ItemState::Active->value)->get() as $item) {
                 $item->setRelation('subscription', $sub);
-                $created = array_merge($created, $this->renewItem($item, $at));
+                $created = array_merge($created, $this->endTrial($item, $at), $this->renewItem($item, $at));
+            }
+
+            if ($sub->state === SubscriptionState::Trialing && $sub->trial_end !== null && $sub->trial_end <= $at) {
+                $sub->forceFill(['state' => SubscriptionState::Active]);
             }
 
             $sub->forceFill(['current_period' => $this->earliestPeriod($sub)])->save();
@@ -108,7 +113,8 @@ final class SubscriptionManager
      * Resume billing: state → active, with each recurring item starting a fresh
      * cycle from $at and billed now. The paused gap is forgiven (no active
      * service while paused means no charge for it), and renewals continue from
-     * the new cycle.
+     * the new cycle. Where a paid period still runs past $at, only the part of
+     * the new cycle after it is billed.
      */
     public function resume(Subscription $sub, ?CarbonImmutable $at = null): Subscription
     {
@@ -123,7 +129,12 @@ final class SubscriptionManager
                     continue;
                 }
                 $period = $item->price->recurrence()->period($at);
-                $plan = new BillingPlan([new PlannedPeriod($period, LineKind::Recurring)], $period);
+                $paid = $this->billedThrough($item, $period);
+                $plan = match (true) {
+                    $paid === null => new BillingPlan([new PlannedPeriod($period, LineKind::Recurring)], $period),
+                    $paid < $period->end => new BillingPlan([new PlannedPeriod(new Period($paid, $period->end), LineKind::Prorated, prorated: true)], $period),
+                    default => new BillingPlan([], $period),
+                };
                 $this->accruer->accrue($item, $plan);
             }
 
@@ -165,6 +176,30 @@ final class SubscriptionManager
         return $count;
     }
 
+    /**
+     * A trial bills nothing, and the item waits on its first paid period. When
+     * the trial ends that period is billed as a signup would bill it, anchor
+     * and first-period policy included.
+     *
+     * @return list<Charge>
+     */
+    private function endTrial(SubscriptionItem $item, CarbonImmutable $at): array
+    {
+        $sub = $item->subscription;
+        $start = $sub->trial_end;
+
+        if ($sub->state !== SubscriptionState::Trialing || $start === null || $start > $at
+            || ! $item->price->isRecurring() || $item->current_period === null || $item->current_period->start < $start) {
+            return [];
+        }
+
+        $plan = $this->planner->plan($start, $item->price->recurrence(), $sub->anchor_mode, $sub->anchor_day, $sub->first_period);
+        $created = $this->accruer->accrue($item, $plan, ChargeReason::Initial);
+        $item->refresh()->setRelation('subscription', $sub);
+
+        return $created;
+    }
+
     /** @return list<Charge> */
     private function renewItem(SubscriptionItem $item, CarbonImmutable $at): array
     {
@@ -191,6 +226,15 @@ final class SubscriptionManager
             }
             $this->applyPendingChange($item);
             $next = $item->price->recurrence()->period($item->current_period->end);
+
+            // A cancellation inside the next period bills it only up to the cancel date.
+            if ($cancelAt !== null && $cancelAt < $next->end && ! $this->accruer->inArrears($item)) {
+                $created = array_merge($created, $this->accruer->billPart($item, $next, new Period($next->start, $cancelAt)));
+                $item->refresh()->setRelation('price', $item->price);
+
+                break;
+            }
+
             $plan = new BillingPlan([new PlannedPeriod($next, LineKind::Recurring)], $next);
             $created = array_merge($created, $this->accruer->accrue($item, $plan));
             $item->refresh()->setRelation('price', $item->price);
@@ -223,19 +267,27 @@ final class SubscriptionManager
      * Switch an item's plan. Direction is detected by price. Each direction takes
      * a policy ($upgrade / $downgrade overrides the product default):
      *
-     *  Upgrade   prorate: credit the unused old, charge the prorated new (default).
+     *  Upgrade   prorate: charge the difference for the rest of the cycle (default).
      *            defer: swap at the next renewal, keep the current plan until then.
      *            discard: swap now and charge nothing for the rest of the cycle.
      *  Downgrade defer: keep the tier until the period ends, then renew lower.
-     *            discard: swap now, unused value forfeited. credit: swap now, credit the
-     *            unused old as a pending charge on the next invoice. refund: swap now and
+     *            discard: swap now, unused value forfeited. refund: swap now and
      *            issue a credit note for the unused value (a host listener moves the money).
      *
      * In-arrears (usage/postpaid) items ignore the policies: a change is rate-forward.
+     * A price on another cycle is refused: that is switchTerm(). A renewal that
+     * is due runs first, so the change is prorated from $at inside the period
+     * it happens in. An immediate change drops a deferred one still queued.
      */
     public function changePlan(SubscriptionItem $item, Price $newPrice, ?DowngradePolicy $downgrade = null, ?UpgradePolicy $upgrade = null, ?CarbonImmutable $at = null): SubscriptionItem
     {
         $at ??= $this->clock->now();
+
+        if ($item->price->isRecurring() && $newPrice->isRecurring() && ! $item->price->recurrence()->equals($newPrice->recurrence())) {
+            throw new \InvalidArgumentException("Price {$newPrice->id} bills on another cycle than item {$item->id}; switch the term with switchTerm().");
+        }
+
+        $item = $this->catchUp($item, $at);
 
         // Postpaid / usage items have no prepaid value to prorate, credit, or
         // refund. A change is rate-forward: swap the price, the rest of the cycle
@@ -252,6 +304,7 @@ final class SubscriptionManager
                     'price_id' => $newPrice->id,
                     'product_id' => $newPrice->product_id,
                     'price_override_id' => null,
+                    'pending_change' => null,
                 ])->save();
                 $item->refresh();
 
@@ -273,15 +326,7 @@ final class SubscriptionManager
         // A cheaper plan inside the term settles part of the commitment away,
         // which is the cancellation the term forbids. A more expensive one and
         // an equal one both stand, and neither restarts the term.
-        //
-        // Only between prices on the same cycle, because `amountFor()` is one
-        // period's amount and normalises nothing: 200 a year against 20 a month
-        // is 200 against 20, and reading that as a downgrade would refuse a
-        // cycle switch. A cycle switch settles nothing away in any case, since
-        // the commitment is a date and no switch moves it.
-        $comparable = $item->price->recurrence()->equals($newPrice->recurrence());
-
-        if ($comparable && $newFull->isLessThan($oldFull) && $item->committed_until !== null && $at->lessThan($item->committed_until)) {
+        if ($newFull->isLessThan($oldFull) && $item->committed_until !== null && $at->lessThan($item->committed_until)) {
             throw new WithinMinimumTerm(
                 "Item {$item->id} is committed to {$item->committed_until->toDateString()}; a cheaper plan cannot be taken before then.",
                 $item->committed_until,
@@ -292,25 +337,24 @@ final class SubscriptionManager
             return match ($upgrade ?? UpgradePolicy::Prorate) {
                 UpgradePolicy::Defer => $this->deferChange($item, $newPrice),
                 UpgradePolicy::Prorate => $this->prorateChange($item, $newPrice, $at),
-                UpgradePolicy::Discard => $this->switchNow($item, $newPrice, $at),
+                UpgradePolicy::Discard => $this->switchNow($item, $newPrice),
             };
         }
 
         return match ($downgrade ?? $item->product?->downgradePolicy() ?? DowngradePolicy::Defer) {
             DowngradePolicy::Defer => $this->deferChange($item, $newPrice),
-            DowngradePolicy::Credit => $this->switchNow($item, $newPrice, $at, creditOld: true),
             DowngradePolicy::Refund => $this->refundDowngrade($item, $newPrice, $at),
-            DowngradePolicy::Discard => $this->switchNow($item, $newPrice, $at),
+            DowngradePolicy::Discard => $this->switchNow($item, $newPrice),
         };
     }
 
     /**
-     * Refund downgrade: swap now and issue a credit note for the net of the
-     * rest of the cycle, the unused old value less the cheaper plan's
-     * remainder, against the invoice that billed the current period (a refund
-     * document; a host listener moves the money). With nothing invoiced yet
-     * there is nothing to refund, so the net becomes a pending credit on the
-     * next invoice. Equal prices write nothing.
+     * Refund downgrade: swap now and issue line-level credit notes for the net
+     * of the rest of the cycle, the unused old value less the cheaper plan's
+     * remainder, against the invoices that billed the current period (a
+     * refund document; a host listener moves the money). See UnusedRefund for
+     * the discount share and the cap. Nothing invoiced, or nothing left to
+     * credit, swaps with no note.
      */
     private function refundDowngrade(SubscriptionItem $item, Price $newPrice, CarbonImmutable $at): SubscriptionItem
     {
@@ -323,47 +367,14 @@ final class SubscriptionManager
                 $net = $this->prorator->swap($period, $at, $item->price->amountFor($qty), $newPrice->amountFor($qty));
 
                 if ($net->isNegative()) {
-                    $invoice = $this->periodInvoice($item);
-                    if ($invoice !== null) {
-                        app(Meteric::class)->creditNote($invoice, $net->abs(), 'Downgrade to '.($newPrice->product->name ?? 'plan'));
-                    } else {
-                        $this->prorationCharge($item, LineKind::Credit, $net, 'Downgrade to '.($newPrice->product->name ?? 'plan'));
-                    }
+                    $this->refund->issue($item, $net->abs(), 'Downgrade to '.($newPrice->product->name ?? 'plan'));
                 }
             }
 
-            // The override belongs to the price it was set against, so moving
-            // to another price drops it rather than carrying a bespoke amount
-            // onto a plan nobody agreed it for.
-            $item->forceFill([
-                'price_id' => $newPrice->id,
-                'product_id' => $newPrice->product_id,
-                'price_override_id' => null,
-            ])->save();
+            $this->movePrice($item, $newPrice);
 
             return $item->refresh();
         });
-    }
-
-    /** The live (non-void) invoice that billed this item's current period, if any. */
-    private function periodInvoice(SubscriptionItem $item): ?Invoice
-    {
-        if ($item->current_period === null) {
-            return null;
-        }
-
-        $chargeIds = Models::query(Charge::class)
-            ->where('origin_type', 'subscription_item')
-            ->where('origin_id', $item->id)
-            ->whereRaw('covers && ?::tstzrange', [$item->current_period->toRange()])
-            ->latest('created_at')
-            ->pluck('id');
-
-        return Models::query(Invoice::class)
-            ->whereIn('id', Models::query(InvoiceLine::class)->whereIn('charge_id', $chargeIds)->select('invoice_id'))
-            ->where('state', '<>', InvoiceState::Void->value)
-            ->latest('created_at')
-            ->first();
     }
 
     /** Drop a queued change; the item renews on the price it is on. */
@@ -394,64 +405,60 @@ final class SubscriptionManager
             $period = $item->current_period;
             $qty = (float) $item->quantity;
 
-            if ($period !== null) {
+            // A trial has billed nothing; its first period bills the new plan whole.
+            if ($period !== null && ! $sub->onTrialAt($at)) {
                 $net = $this->prorator->swap($period, $at, $item->price->amountFor($qty), $newPrice->amountFor($qty));
 
                 if ($net->isPositive()) {
-                    $this->prorationCharge($item, LineKind::Prorated, $net, 'Upgrade '.($newPrice->product->name ?? 'plan'));
+                    $this->prorationCharge($item, $net, 'Upgrade '.($newPrice->product->name ?? 'plan'));
                 }
             }
 
-            // The override belongs to the price it was set against, so moving
-            // to another price drops it rather than carrying a bespoke amount
-            // onto a plan nobody agreed it for.
-            $item->forceFill([
-                'price_id' => $newPrice->id,
-                'product_id' => $newPrice->product_id,
-                'price_override_id' => null,
-            ])->save();
+            $this->movePrice($item, $newPrice);
 
             return $item->refresh();
         });
     }
 
     /**
-     * Swap the plan immediately. With creditOld (downgrade `credit`) the rest of
-     * the cycle is settled as one net pending line: the unused old value less the
-     * new plan's prorated remainder. Plain discard writes nothing, in either
-     * direction: downwards the unused value is forfeited, upwards the better
-     * plan is free until the next renewal bills it in full.
+     * Swap the plan immediately and write nothing, in either direction:
+     * downwards the unused value is forfeited, upwards the better plan is free
+     * until the next renewal bills it in full.
      */
-    private function switchNow(SubscriptionItem $item, Price $newPrice, CarbonImmutable $at, bool $creditOld = false): SubscriptionItem
+    private function switchNow(SubscriptionItem $item, Price $newPrice): SubscriptionItem
     {
-        return DB::transaction(function () use ($item, $newPrice, $at, $creditOld): SubscriptionItem {
-            $sub = $item->subscription;
-            $period = $item->current_period;
-            $qty = (float) $item->quantity;
-
-            if ($creditOld && $period !== null) {
-                // Net of the swap for the rest of the cycle: the unused old value
-                // comes back, the new plan's remainder is owed. One rounding, one
-                // line, never both signs. Zero (equal prices) writes nothing.
-                $net = $this->prorator->swap($period, $at, $item->price->amountFor($qty), $newPrice->amountFor($qty));
-                if ($net->isNegative()) {
-                    $this->prorationCharge($item, LineKind::Credit, $net, 'Downgrade to '.($newPrice->product->name ?? 'plan'));
-                } elseif ($net->isPositive()) {
-                    $this->prorationCharge($item, LineKind::Prorated, $net, 'Change to '.($newPrice->product->name ?? 'plan'));
-                }
-            }
-
-            // The override belongs to the price it was set against, so moving
-            // to another price drops it rather than carrying a bespoke amount
-            // onto a plan nobody agreed it for.
-            $item->forceFill([
-                'price_id' => $newPrice->id,
-                'product_id' => $newPrice->product_id,
-                'price_override_id' => null,
-            ])->save();
+        return DB::transaction(function () use ($item, $newPrice): SubscriptionItem {
+            $this->movePrice($item, $newPrice);
 
             return $item->refresh();
         });
+    }
+
+    /**
+     * Put the item on $newPrice now. The override belongs to the price it was
+     * set against, so it is dropped rather than carried onto a plan nobody
+     * agreed it for, and a deferred change still queued is superseded.
+     */
+    private function movePrice(SubscriptionItem $item, Price $newPrice): void
+    {
+        $item->forceFill([
+            'price_id' => $newPrice->id,
+            'product_id' => $newPrice->product_id,
+            'price_override_id' => null,
+            'pending_change' => null,
+        ])->save();
+    }
+
+    /** A renewal that is due runs before a change at $at, so the change lands in its own period. */
+    private function catchUp(SubscriptionItem $item, CarbonImmutable $at): SubscriptionItem
+    {
+        if ($item->current_period === null || $item->current_period->end > $at) {
+            return $item;
+        }
+
+        $this->renew($item->subscription, $at);
+
+        return $item->refresh();
     }
 
     /**
@@ -724,9 +731,10 @@ final class SubscriptionManager
     /**
      * Move an item's period end to $newEnd, keeping its start: [start, newEnd).
      * The subscription's period follows the earliest active item. With $prorate
-     * the span between the old end and the new one is charged at the item's
-     * full period rate as one pending line: Prorated when extended, Credit
-     * when shortened. Without it the dates move and no money does.
+     * an extension is charged at the item's full period rate as one pending
+     * Prorated line, for the part of the span not already billed, and a
+     * shortening is settled under $downgrade. Without it the dates move and
+     * no money does.
      *
      * @throws PeriodNotRebasable when the item is not active, has no period,
      *                            is not recurring, or $newEnd is not after the start
@@ -789,30 +797,32 @@ final class SubscriptionManager
 
     /**
      * With $prorate, an extension is charged and a shortening is settled under
-     * $downgrade: Credit writes it as a pending negative line, Discard forfeits
-     * it. Null reads `meteric.proration.downgrade`.
+     * $downgrade: Refund returns the span by credit note as far as it was
+     * invoiced, Discard forfeits it. Null reads `meteric.proration.downgrade`.
      */
     public function rebasePeriod(SubscriptionItem $item, CarbonImmutable $newEnd, bool $prorate = false, ?CarbonImmutable $at = null, ?DowngradePolicy $downgrade = null): SubscriptionItem
     {
         $downgrade ??= DowngradePolicy::configured();
 
-        if (! in_array($downgrade, [DowngradePolicy::Credit, DowngradePolicy::Discard], true)) {
-            throw new \InvalidArgumentException("A shortened period takes Credit or Discard, not {$downgrade->value}.");
+        if (! in_array($downgrade, [DowngradePolicy::Discard, DowngradePolicy::Refund], true)) {
+            throw new \InvalidArgumentException("A shortened period takes Discard or Refund, not {$downgrade->value}.");
         }
 
         $preview = $this->previewRebase($item, $newEnd, $at);
-        $prorate = $prorate && ($preview->kind !== LineKind::Credit || $downgrade === DowngradePolicy::Credit);
+        $name = $item->price->product->name ?? 'plan';
 
-        return DB::transaction(function () use ($item, $preview, $prorate): SubscriptionItem {
+        return DB::transaction(function () use ($item, $preview, $prorate, $downgrade, $name): SubscriptionItem {
+            if ($prorate && $preview->period->end < $item->current_period->end && $downgrade === DowngradePolicy::Refund) {
+                $this->refund->issue($item, $preview->amount, 'Shortened '.$name);
+            }
+
             // A shortened window keeps its guard only up to the new end, or the
             // renewal from there overlaps it and is skipped.
             $this->closeReservations($item, $preview->period->end);
             $item->forceFill(['current_period' => $preview->period])->save();
 
-            if ($prorate && $preview->kind !== null && $preview->amount->isPositive()) {
-                $amount = $preview->kind === LineKind::Credit ? $preview->amount->negated() : $preview->amount;
-                $verb = $preview->kind === LineKind::Credit ? 'Shortened ' : 'Extended ';
-                $this->prorationCharge($item, $preview->kind, $amount, $verb.($item->price->product->name ?? 'plan'));
+            if ($prorate && $preview->kind === LineKind::Prorated && $preview->amount->isPositive()) {
+                $this->prorationCharge($item, $preview->amount, 'Extended '.$name);
             }
 
             $sub = $item->subscription;
@@ -832,17 +842,17 @@ final class SubscriptionManager
      *
      *  1. The closing window's metered usage is rolled up, so it is billed with
      *     the period it belongs to rather than carried into the new one.
-     *  2. What the closing window was billed and will not deliver comes back as
-     *     one `Unused <plan>` credit. It is the unused fraction of everything
-     *     the window billed, the period, its options, its addons and its
-     *     discounts, because the new period bills all of them again.
+     *  2. Under DowngradePolicy::Refund the rest of the closing window, the
+     *     period with its options and addons at today's rates, comes back by
+     *     line-level credit note as `Unused <plan>`, in the share its invoices
+     *     were discounted and no more than they still hold after earlier
+     *     notes. Under Discard it is forfeited.
      *  3. The item moves to the new price and the new period is accrued whole
      *     from $at on the new term.
      *
-     * Every figure is pending, so the caller decides when to invoice. No
-     * document is produced here. DowngradePolicy::Discard skips step 2 and the
-     * unused value is forfeited; Credit writes it. Null reads
-     * `meteric.proration.downgrade`.
+     * Every charge is pending, so the caller decides when to invoice. Null
+     * $downgrade reads `meteric.proration.downgrade`. A renewal that is due
+     * runs first.
      *
      * @throws TermNotSwitchable
      */
@@ -850,20 +860,19 @@ final class SubscriptionManager
     {
         $at ??= $this->clock->now();
         $downgrade ??= DowngradePolicy::configured();
-        $credit = match ($downgrade) {
-            DowngradePolicy::Credit => true,
-            DowngradePolicy::Discard => false,
-            default => throw new \InvalidArgumentException("A term switch takes Credit or Discard, not {$downgrade->value}."),
-        };
+        if (! in_array($downgrade, [DowngradePolicy::Discard, DowngradePolicy::Refund], true)) {
+            throw new \InvalidArgumentException("A term switch takes Discard or Refund, not {$downgrade->value}.");
+        }
+        $item = $this->catchUp($item, $at);
         $preview = $this->previewTermSwitch($item, $newPrice, $at);
         $oldName = $item->price->product->name ?? 'plan';
 
-        return DB::transaction(function () use ($item, $newPrice, $at, $preview, $oldName, $credit): SubscriptionItem {
+        return DB::transaction(function () use ($item, $newPrice, $at, $preview, $oldName, $downgrade): SubscriptionItem {
             $this->usage->rollup($item, $preview->closing);
             $this->accruer->settle($item, $at, ChargeReason::Change);
 
-            if ($credit && $preview->unused->isPositive()) {
-                $this->prorationCharge($item, LineKind::Credit, $preview->unused->negated(), 'Unused '.$oldName);
+            if ($downgrade === DowngradePolicy::Refund && $preview->unused->isPositive()) {
+                $this->refund->issue($item, $this->unusedValue($item, $at), 'Unused '.$oldName);
             }
 
             // The closing window keeps its guard, shortened to what it actually
@@ -919,10 +928,7 @@ final class SubscriptionManager
         }
 
         $currency = $item->subscription->currency;
-        $billed = $this->billedForWindow($item, $period);
-        $unused = $billed->isPositive()
-            ? $this->prorator->for($period, $at, $billed)->amount()
-            : Money::ofMinor(0, $currency);
+        $unused = $this->refund->amount($item, $this->unusedValue($item, $at));
 
         $usage = Money::ofMinor(0, $currency);
         $usageLines = [];
@@ -948,20 +954,31 @@ final class SubscriptionManager
     }
 
     /**
-     * What the item's window has been billed: the period, its options, its
-     * addons and its discounts, and never metered usage, which pays for what
-     * has already happened and is not unused.
+     * The rest of the running period at today's rates, the period with its
+     * options and addons before discounts. Metered usage pays for what has
+     * already happened, and an in-arrears period is billed for what it ran,
+     * so neither leaves anything unused.
      */
-    private function billedForWindow(SubscriptionItem $item, Period $window): Money
+    private function unusedValue(SubscriptionItem $item, CarbonImmutable $at): Money
     {
-        $minor = (int) Models::query(Charge::class)
-            ->where('line_group', $item->id)
-            ->where('state', '<>', ChargeState::Void->value)
-            ->where('kind', '<>', LineKind::Usage->value)
-            ->whereRaw('covers && ?::tstzrange', [$window->toRange()])
-            ->sum('amount_minor');
+        $gross = $this->accruer->gross($item, $item->price);
 
-        return Money::ofMinor($minor, $item->subscription->currency);
+        return $this->accruer->inArrears($item) || $item->current_period === null
+            ? $gross->multipliedBy(0)
+            : $this->prorator->for($item->current_period, $at, $gross)->amount();
+    }
+
+    /** The end of the item's billed windows inside $period, or null when none is billed. */
+    private function billedThrough(SubscriptionItem $item, Period $period): ?CarbonImmutable
+    {
+        $through = Models::query(BillingPeriod::class)
+            ->where('item_id', $item->id)
+            ->whereNull('dimension_id')
+            ->whereRaw('covers && ?::tstzrange', [$period->toRange()])
+            ->selectRaw('max(upper(covers)) as through')
+            ->value('through');
+
+        return $through === null ? null : CarbonImmutable::parse($through);
     }
 
     /** Whether a window the item has already billed starts on or after $at. */
@@ -1014,14 +1031,33 @@ final class SubscriptionManager
             return new RebasePreview($target, null, Money::ofMinor(0, $full->getCurrency()));
         }
 
-        if ($newEnd > $period->end) {
-            return new RebasePreview($target, LineKind::Prorated, $this->spanAmount($item, new Period($period->end, $newEnd), $full));
+        // A span the item's charges already cover, after a shortening in the
+        // same period, is not billed again.
+        $from = $period->end->max($this->chargedThrough($item, $period) ?? $period->end);
+
+        if ($newEnd > $from) {
+            return new RebasePreview($target, LineKind::Prorated, $this->spanAmount($item, new Period($from, $newEnd), $full));
         }
         if ($newEnd < $period->end) {
-            return new RebasePreview($target, LineKind::Credit, $this->spanAmount($item, new Period($newEnd, $period->end), $full));
+            return new RebasePreview($target, null, $this->spanAmount($item, new Period($newEnd, $period->end), $full));
         }
 
         return new RebasePreview($target, null, Money::ofMinor(0, $full->getCurrency()));
+    }
+
+    /** The end of the item's billed base charges that reach into $period. */
+    private function chargedThrough(SubscriptionItem $item, Period $period): ?CarbonImmutable
+    {
+        $through = Models::query(Charge::class)
+            ->where('origin_type', 'subscription_item')
+            ->where('origin_id', $item->id)
+            ->where('state', '<>', ChargeState::Void->value)
+            ->whereIn('kind', [LineKind::Recurring->value, LineKind::Prorated->value, LineKind::FullPeriod->value])
+            ->whereRaw('covers && ?::tstzrange', [$period->toRange()])
+            ->selectRaw('max(upper(covers)) as through')
+            ->value('through');
+
+        return $through === null ? null : CarbonImmutable::parse($through);
     }
 
     /**
@@ -1054,10 +1090,10 @@ final class SubscriptionManager
      * renewal: the charge it writes is for a swap already delivered into
      * the running period, not for a period not yet bought.
      */
-    private function prorationCharge(SubscriptionItem $item, LineKind $kind, Money $amount, string $desc): void
+    private function prorationCharge(SubscriptionItem $item, Money $amount, string $desc): void
     {
-        Charge::pendingForItem($item, [
-            'kind' => $kind,
+        $charge = Charge::pendingForItem($item, [
+            'kind' => LineKind::Prorated,
             'description' => $desc,
             'quantity' => $item->quantity,
             'unit' => $item->price->interval?->value,
@@ -1066,6 +1102,8 @@ final class SubscriptionManager
             'covers' => $item->current_period,
             'idempotency_key' => 'prorate_'.Str::uuid()->toString(),
         ], ChargeReason::Change);
+
+        $this->accruer->discountChange($item, [$charge]);
     }
 
     private function earliestPeriod(Subscription $sub): ?Period

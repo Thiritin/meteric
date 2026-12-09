@@ -12,6 +12,7 @@ use Meteric\Enums\OptionType;
 use Meteric\Enums\PricingModel;
 use Meteric\Events\SubscriptionRenewed;
 use Meteric\Facades\Meteric;
+use Meteric\Models\CreditNote;
 use Meteric\Models\Invoice;
 use Meteric\Models\Price;
 use Meteric\Models\Product;
@@ -47,7 +48,7 @@ dataset('ao terms', [
 ]);
 
 dataset('ao policies', [
-    'credit' => [DowngradePolicy::Credit],
+    'refund' => [DowngradePolicy::Refund],
     'discard' => [DowngradePolicy::Discard],
 ]);
 
@@ -62,7 +63,7 @@ it('books, grows, swaps and shrinks addons and renews them with the base', funct
     $ipv4 = aoScenarioExtra('Extra IPv4', 200 * $k, $interval);
     $backupS = aoScenarioExtra('Backup slot S', 300 * $k, $interval);
     $backupL = aoScenarioExtra('Backup slot L', 500 * $k, $interval);
-    $credits = $policy === DowngradePolicy::Credit;
+    $refunds = $policy === DowngradePolicy::Refund;
 
     expect(aoScenarioLines(Meteric::invoicePending($acme)))->toBe([['Server S', 'recurring', 1000 * $k]]);
 
@@ -77,32 +78,35 @@ it('books, grows, swaps and shrinks addons and renews them with the base', funct
     $large = Meteric::addAddon($item, $backupL, group: 'backup', at: $at, downgrade: $policy);
     $swapUp = Meteric::invoicePending($acme);
     expect($small->fresh()->state)->toBe(ItemState::Canceled)
-        ->and($swapUp->total_minor)->toBe(160 * $k)
-        ->and(aoScenarioLines($swapUp))->toBe($credits
-            ? [['Removed Backup slot S', 'credit', -240 * $k], ['Backup slot L', 'addon', 400 * $k]]
-            : [['Backup slot L', 'addon', 160 * $k]]);
+        ->and($swapUp->total_minor)->toBe(($refunds ? 400 : 160) * $k)
+        ->and(aoScenarioLines($swapUp))->toBe([['Backup slot L', 'addon', ($refunds ? 400 : 160) * $k]])
+        // Refund returns Backup slot S's 2.40 by credit note and bills L whole; Discard bills the difference.
+        ->and((int) CreditNote::sum('amount_minor'))->toBe(($refunds ? 240 : 0) * $k);
 
     Meteric::setAddonQuantity($ip, 3, $at, $policy);
     expect(aoScenarioLines(Meteric::invoicePending($acme)))->toBe([['Extra IPv4', 'addon', 160 * $k]]);
 
-    // One fifth left: decreases credit or forfeit. A net credit is never invoiced on its own.
+    // One fifth left: decreases are refunded or forfeited. Back down to S, Refund returns
+    // L's 1.00 and bills S's 0.60; Discard bills nothing, S costing less than L's rest.
     $at = Story::at($late);
     Meteric::setAddonQuantity($ip, 1, $at, $policy);
     Meteric::addAddon($item, $backupS, group: 'backup', at: $at, downgrade: $policy);
-    expect(Meteric::invoicePending($acme))->toBeNull()
-        ->and($large->fresh()->state)->toBe(ItemState::Canceled);
+    $down = Meteric::invoicePending($acme);
+    expect($refunds ? aoScenarioLines($down) : $down)->toBe($refunds ? [['Backup slot S', 'addon', 60 * $k]] : null)
+        ->and($large->fresh()->state)->toBe(ItemState::Canceled)
+        // 2.40, then two IPv4 at 4.00 for a fifth (0.80), then L's 1.00.
+        ->and((int) CreditNote::sum('amount_minor'))->toBe(($refunds ? 240 + 80 + 100 : 0) * $k);
 
     Story::at($renewal);
     Meteric::renew($sub->fresh());
     $invoice = Meteric::invoicePending($acme);
 
     $renewed = [['Server S', 'recurring', 1000 * $k], ['Extra IPv4', 'addon', 200 * $k], ['Backup slot S', 'addon', 300 * $k]];
-    $held = [['Extra IPv4', 'credit', -80 * $k], ['Removed Backup slot L', 'credit', -100 * $k], ['Backup slot S', 'addon', 60 * $k]];
 
-    expect(aoScenarioLines($invoice))->toEqualCanonicalizing($credits ? [...$held, ...$renewed] : $renewed)
-        ->and($invoice->subtotal_minor)->toBe(($credits ? 1380 : 1500) * $k)
+    expect(aoScenarioLines($invoice))->toEqualCanonicalizing($renewed)
+        ->and($invoice->subtotal_minor)->toBe(1500 * $k)
         ->and($invoice->tax_minor)->toBe(0)
-        ->and($invoice->total_minor)->toBe(($credits ? 1380 : 1500) * $k);
+        ->and($invoice->total_minor)->toBe(1500 * $k);
     Event::assertDispatched(SubscriptionRenewed::class);
 })->with('ao terms')->with('ao policies');
 
@@ -123,10 +127,10 @@ it('removes an addon so the renewal bills the base alone', function (
     Meteric::renew($sub->fresh());
     $invoice = Meteric::invoicePending($acme);
 
-    expect(aoScenarioLines($invoice))->toEqualCanonicalizing($policy === DowngradePolicy::Credit
-        ? [['Server S', 'recurring', 1000 * $k], ['Removed Backup slot', 'credit', -100 * $k]]
-        : [['Server S', 'recurring', 1000 * $k]])
-        ->and($invoice->total_minor)->toBe(($policy === DowngradePolicy::Credit ? 900 : 1000) * $k);
+    expect(aoScenarioLines($invoice))->toBe([['Server S', 'recurring', 1000 * $k]])
+        ->and($invoice->total_minor)->toBe(1000 * $k)
+        // A fifth of the 5.00 slot comes back by note under Refund.
+        ->and((int) CreditNote::sum('amount_minor'))->toBe(($policy === DowngradePolicy::Refund ? 100 : 0) * $k);
 })->with('ao terms')->with('ao policies');
 
 it('prices a relative addon off the base and renews it at the same share', function (
@@ -197,9 +201,10 @@ it('grows and shrinks a storage option and renews it per term', function (
     $invoice = Meteric::invoicePending($acme);
 
     $lines = [['Server S', 'recurring', $base], ['Storage', 'option', $renewed]];
-    $credits = $policy === DowngradePolicy::Credit;
-    expect(aoScenarioLines($invoice))->toEqualCanonicalizing($credits ? [...$lines, ['Storage', 'credit', $shrink]] : $lines)
-        ->and($invoice->total_minor)->toBe($base + $renewed + ($credits ? $shrink : 0));
+    expect(aoScenarioLines($invoice))->toEqualCanonicalizing($lines)
+        ->and($invoice->total_minor)->toBe($base + $renewed)
+        // The shrink comes back by credit note under Refund and is forfeited under Discard.
+        ->and((int) CreditNote::sum('amount_minor'))->toBe($policy === DowngradePolicy::Refund ? -$shrink : 0);
 })->with('ao storage')->with('ao policies');
 
 it('bills an addon booked mid-period on a postpaid item once, at period end', function () {
@@ -225,4 +230,41 @@ it('bills an addon booked mid-period on a postpaid item once, at period end', fu
         ->and($may->total_minor)->toBe(1040)
         ->and(aoScenarioLines($june))->toEqualCanonicalizing([['Server S', 'recurring', 1000], ['Extra IPv4', 'addon', 200]])
         ->and($june->total_minor)->toBe(1200);
+});
+
+// Storage by volume: up to 10 GB at 2.00 each, beyond that every GB at 1.00. 5 GB cost
+// 10.00 a month, 20 GB cost 20.00. On Apr 16 half of the 10.00 difference moves: 5.00.
+it('prices a quantity change as the difference between the two volume totals', function (float $from, float $to, ?array $charged, int $refunded) {
+    Story::at('2026-04-01');
+    $acme = Story::acme();
+    $storage = Story::plan('Storage', 0, attributes: [
+        'pricing_model' => PricingModel::Volume,
+        'tiers' => [['up_to' => 10, 'unit_minor' => 200], ['up_to' => null, 'unit_minor' => 100]],
+    ]);
+    $sub = Meteric::subscribe()->account($acme)->add($storage, $from)->create();
+    Meteric::invoicePending($acme);
+
+    Meteric::setQuantity($sub->items->first(), $to, Story::at('2026-04-16'), DowngradePolicy::Refund);
+    $invoice = Meteric::invoicePending($acme);
+
+    expect($invoice === null ? null : aoScenarioLines($invoice))->toBe($charged)
+        ->and((int) CreditNote::sum('amount_minor'))->toBe($refunded);
+})->with([
+    'down from 20 to 5' => [20, 5, null, 500],
+    'up from 5 to 20' => [5, 20, [['Quantity change', 'prorated', 500]], 0],
+]);
+
+it('refuses to remove an addon twice', function () {
+    Story::at('2026-04-01');
+    $acme = Story::acme();
+    $sub = Meteric::subscribe()->account($acme)->add(Story::plan('Server S', 1000))->create();
+    $addon = Meteric::addAddon($sub->items->first(), aoScenarioExtra('Backup slot', 600, 'month'));
+    Meteric::invoicePending($acme);
+
+    // Half of the 6.00 slot comes back once.
+    Meteric::removeAddon($addon, Story::at('2026-04-16'), DowngradePolicy::Refund);
+
+    expect(fn () => Meteric::removeAddon($addon->fresh(), Story::at('2026-04-16'), DowngradePolicy::Refund))
+        ->toThrow(InvalidArgumentException::class)
+        ->and((int) CreditNote::sum('amount_minor'))->toBe(300);
 });

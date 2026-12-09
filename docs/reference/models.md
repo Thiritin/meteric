@@ -66,9 +66,9 @@ can have a parent for consolidated billing.
 - **Columns:** `account_id`, `currency`, `state`, `anchor_mode`, `anchor_day`, `first_period`, `current_period` (Period), `trial_end`, `cancel_at`, `canceled_at`.
 - **Relationships:** `account()`, `customer()` (morph), `items()`, `charges()`.
 - **Helpers:**
-  - `isBillable(): bool`, `isOnTrial(): bool`.
+  - `isBillable(): bool`, `isOnTrial(): bool`, `onTrialAt(CarbonImmutable $at): bool` (whether `$at` falls before `trial_end`).
   - `nextRenewalAt(): ?CarbonImmutable`: earliest item period end.
-  - `scopeDueForRenewal($q, CarbonImmutable $at)`: subscriptions whose period has ended.
+  - `scopeDueForRenewal($q, CarbonImmutable $at)`: subscriptions whose period has ended, and trialing ones whose `trial_end` has passed.
 
 ## SubscriptionItem
 

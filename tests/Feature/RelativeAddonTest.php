@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Meteric\Enums\DowngradePolicy;
 use Meteric\Enums\LineKind;
 use Meteric\Enums\UpgradePolicy;
 use Meteric\Facades\Meteric;
@@ -103,9 +104,10 @@ it('prorates a mid-cycle relative addon and credits it on removal', function () 
     $added = Charge::where('subscription_id', $item->subscription_id)->where('kind', LineKind::Addon->value)->latest('created_at')->first();
     expect($added->amount_minor)->toBe(100);
 
-    Meteric::removeAddon($addon->fresh(), CarbonImmutable::parse('2026-06-16Z'));
-    $credit = Charge::where('subscription_id', $item->subscription_id)->where('kind', LineKind::Credit->value)->first();
-    expect($credit->amount_minor)->toBe(-100);
+    $invoice = Meteric::invoicePending($acc);
+    Meteric::removeAddon($addon->fresh(), CarbonImmutable::parse('2026-06-16Z'), DowngradePolicy::Refund);
+    expect($invoice->fresh()->creditNotes()->sole()->amount_minor)->toBe(100)
+        ->and(Charge::where('kind', LineKind::Credit->value)->count())->toBe(0);
 });
 
 it('rejects a relative addon on a usage base or a mismatched currency', function () {

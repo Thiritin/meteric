@@ -188,3 +188,44 @@ it('stops billing while paused and starts a fresh cycle on resume', function () 
     Event::assertDispatched(SubscriptionPaused::class);
     Event::assertDispatched(SubscriptionResumed::class);
 });
+
+// Server S 30.00 a month, April paid. Paused Apr 10, resumed Apr 20: the new cycle runs
+// Apr 20 to May 20, April is paid to May 1, so May 1 to May 20 bills: 19 of 30 days, 19.00.
+it('bills the part of the resumed cycle that the paid period does not cover', function () {
+    Story::at('2026-04-01');
+    $acme = Story::acme();
+    $sub = Meteric::subscribe()->account($acme)->add(Story::plan('Server S', 3000))->create();
+    Meteric::invoicePending($acme);
+
+    Story::at('2026-04-10');
+    Meteric::pause($sub->fresh());
+    Meteric::resume($sub->fresh(), Story::at('2026-04-20'));
+    $resumed = Meteric::invoicePending($acme);
+
+    Meteric::renew($sub->fresh(), Story::at('2026-05-20'));
+
+    expect(Story::lines($resumed))->toBe([['Server S', 'prorated', 1900]])
+        ->and($resumed->lines()->first()->charge->covers->label())->toBe('2026-05-01 to 2026-05-19')
+        ->and(Story::lines(Meteric::invoicePending($acme)))->toBe([['Server S', 'recurring', 3000]]);
+});
+
+// Server S 31.00 a month. A cancellation for May 16 bills May only to then: 15 of 31 days, 15.00.
+it('bills a period that a scheduled cancellation cuts short only up to the cancel date', function () {
+    Story::at('2026-04-01');
+    $acme = Story::acme();
+    $sub = Meteric::subscribe()->account($acme)->add(Story::plan('Server S', 3100))->create();
+    Meteric::invoicePending($acme);
+    Meteric::cancel($sub, CarbonImmutable::parse('2026-05-16Z'), Story::at('2026-04-10'));
+
+    Story::at('2026-05-01');
+    $this->artisan('meteric:run')->assertSuccessful();
+    $may = Invoice::query()->latest('id')->first();
+    Story::at('2026-05-16');
+    $this->artisan('meteric:run')->assertSuccessful();
+
+    expect(Story::lines($may))->toBe([['Server S', 'prorated', 1500]])
+        ->and($may->lines()->first()->charge->covers->label())->toBe('2026-05-01 to 2026-05-15')
+        ->and(Invoice::count())->toBe(2)
+        ->and($sub->fresh()->state)->toBe(SubscriptionState::Canceled)
+        ->and($sub->fresh()->canceled_at->toDateString())->toBe('2026-05-16');
+});

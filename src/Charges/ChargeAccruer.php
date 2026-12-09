@@ -12,6 +12,8 @@ use Meteric\Anchoring\PlannedPeriod;
 use Meteric\Enums\BillingMode;
 use Meteric\Enums\ChargeReason;
 use Meteric\Enums\ChargeState;
+use Meteric\Enums\DiscountKind;
+use Meteric\Enums\DiscountState;
 use Meteric\Enums\DiscountTarget;
 use Meteric\Enums\ItemState;
 use Meteric\Enums\LineKind;
@@ -124,8 +126,18 @@ final class ChargeAccruer
             return [];
         }
 
-        $window = new Period($from, $to);
+        return $this->billPart($item, $period, new Period($from, $to), $reason);
+    }
 
+    /**
+     * Bill the part $window of $period now, with its options, addons and
+     * discounts over the same share. The item runs $period afterwards. A
+     * window already billed bills nothing.
+     *
+     * @return list<Charge>
+     */
+    public function billPart(SubscriptionItem $item, Period $period, Period $window, ChargeReason $reason = ChargeReason::Renewal): array
+    {
         return DB::transaction(function () use ($item, $period, $window, $reason): array {
             if (! $this->reserve($item, $window)) {
                 return [];
@@ -138,8 +150,13 @@ final class ChargeAccruer
                 ->minus($this->valueFrom($rule, $period, $window->end, $full));
 
             $pp = new PlannedPeriod($window, $whole ? LineKind::Recurring : LineKind::Prorated, prorated: ! $whole);
+            $created = $this->billWindow($item, $pp, $share($item->periodAmount()), $reason, $share, $period);
 
-            return $this->billWindow($item, $pp, $share($item->periodAmount()), $reason, $share);
+            if ($item->current_period?->toRange() !== $period->toRange()) {
+                $item->forceFill(['current_period' => $period])->save();
+            }
+
+            return $created;
         });
     }
 
@@ -202,7 +219,7 @@ final class ChargeAccruer
      *
      * @return list<Charge>
      */
-    private function billWindow(SubscriptionItem $item, PlannedPeriod $pp, Money $amount, ChargeReason $reason, ?\Closure $share = null): array
+    private function billWindow(SubscriptionItem $item, PlannedPeriod $pp, Money $amount, ChargeReason $reason, ?\Closure $share = null, ?Period $context = null): array
     {
         $price = $item->price;
 
@@ -227,7 +244,7 @@ final class ChargeAccruer
 
         // A discount comes off what the period actually billed, so it
         // is raised last and reads the figures above it.
-        return array_merge($period, $this->billDiscounts($item, $pp->period, $period, $reason));
+        return array_merge($period, $this->billDiscounts($item, $pp->period, $period, $reason, $context ?? $pp->period));
     }
 
     /**
@@ -424,18 +441,40 @@ final class ChargeAccruer
     }
 
     /**
-     * Negative `discount` charges for the item's active discounts, one per
+     * Discounts on charges a change raised inside the item's running period.
+     * Only a discount that already reduced the period applies, as it did at
+     * the renewal, and none spends a term.
+     *
+     * @param  list<Charge>  $charges
+     * @return list<Charge>
+     */
+    public function discountChange(SubscriptionItem $item, array $charges): array
+    {
+        $period = $item->current_period;
+
+        return $period === null ? [] : $this->billDiscounts($item, $period, $charges, ChargeReason::Change, $period, opens: false);
+    }
+
+    /**
+     * Negative `discount` charges for the item's line discounts, one per
      * discount, in the item's own line group so the invoice nests them under
      * the thing they reduce and the period's tax falls with them.
      *
-     * The base is what this period billed, and each discount applies to what is
+     * The base is what was just billed, and each discount applies to what is
      * left after the ones before it, so a stack can zero a period but never
-     * invert it. A period that billed nothing raises none and spends no term.
+     * invert it. A base of nothing raises none and spends no term.
      *
-     * @param  list<Charge>  $billed  the charges this period just raised
+     * $context is the period the billed charges belong to. A discount that
+     * already reduced part of it applies again without spending a term, and a
+     * fixed one takes only what it has not yet taken in that period, so a
+     * period billed in parts is discounted once. Any other discount with terms
+     * left spends one, unless $opens is false. The charge that spent a term
+     * says so in `metadata.term`, so voiding it can give the term back.
+     *
+     * @param  list<Charge>  $billed
      * @return list<Charge>
      */
-    private function billDiscounts(SubscriptionItem $item, Period $period, array $billed, ChargeReason $reason): array
+    private function billDiscounts(SubscriptionItem $item, Period $covers, array $billed, ChargeReason $reason, Period $context, bool $opens = true): array
     {
         $remaining = 0;
         foreach ($billed as $charge) {
@@ -446,24 +485,52 @@ final class ChargeAccruer
             return [];
         }
 
+        $currency = $item->subscription->currency;
         $created = [];
 
-        foreach ($this->reductions($item, $remaining) as ['discount' => $discount, 'off' => $off]) {
-            $discount->consume();
+        $discounts = Models::query(Discount::class)
+            ->where('item_id', $item->id)
+            ->where('state', '<>', DiscountState::Canceled->value)
+            ->forTarget(DiscountTarget::Line)
+            ->orderBy('created_at')
+            ->orderBy('id')
+            ->get();
+
+        foreach ($discounts as $discount) {
+            $prior = Models::query(Charge::class)
+                ->where('origin_type', 'discount')
+                ->where('origin_id', $discount->id)
+                ->where('state', '<>', ChargeState::Void->value)
+                ->whereRaw('covers && ?::tstzrange', [$context->toRange()]);
+            $applied = $prior->exists();
+
+            if (! $applied) {
+                if (! $opens || ! $discount->hasTermsLeft()) {
+                    continue;
+                }
+                $discount->consume();
+            }
+
+            $off = $discount->reduce(Money::ofMinor($remaining, $currency))->getMinorAmount()->toInt();
+            if ($applied && $discount->kind === DiscountKind::Fixed) {
+                $off = min($off, max(0, (int) $discount->amount_minor + (int) $prior->sum('amount_minor')));
+            }
 
             if ($off <= 0) {
                 continue;
             }
 
+            $remaining -= $off;
             $created[] = Charge::pendingForItem($item, [
+                ...($applied ? [] : ['metadata' => ['term' => true]]),
                 'origin_type' => 'discount',
                 'origin_id' => $discount->id,
                 'kind' => LineKind::Discount,
                 'description' => $discount->label,
                 'quantity' => 1,
                 'amount_minor' => -$off,
-                'covers' => $period,
-                'idempotency_key' => 'disc_'.substr(hash('sha256', $discount->id.$period->toRange()), 0, 35),
+                'covers' => $covers,
+                'idempotency_key' => 'disc_'.substr(hash('sha256', $discount->id.$covers->toRange().implode(',', array_map(fn (Charge $c) => $c->id, $billed))), 0, 35),
             ], $reason);
         }
 
@@ -478,6 +545,23 @@ final class ChargeAccruer
      */
     public function quote(SubscriptionItem $item, Price $price, Period $period): Money
     {
+        $total = $this->gross($item, $price);
+        $minor = $total->getMinorAmount()->toInt();
+
+        if ($minor <= 0) {
+            return $total;
+        }
+
+        foreach ($this->reductions($item, $minor) as ['off' => $off]) {
+            $total = $total->minus(Money::ofMinor(max(0, $off), $total->getCurrency()));
+        }
+
+        return $total;
+    }
+
+    /** One period at $price with the item's options and addons, before discounts. */
+    public function gross(SubscriptionItem $item, Price $price): Money
+    {
         $base = $price->amountFor((float) $item->quantity);
         $total = $base;
 
@@ -487,16 +571,6 @@ final class ChargeAccruer
 
         foreach ($this->addonAmounts($item, $base) as ['amount' => $amount]) {
             $total = $total->plus($amount);
-        }
-
-        $minor = $total->getMinorAmount()->toInt();
-
-        if ($minor <= 0) {
-            return $total;
-        }
-
-        foreach ($this->reductions($item, $minor) as ['off' => $off]) {
-            $total = $total->minus(Money::ofMinor(max(0, $off), $total->getCurrency()));
         }
 
         return $total;

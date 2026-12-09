@@ -11,8 +11,8 @@ use Meteric\Support\Period;
 /**
  * What rebasePeriod() would do: the period the item would move to and the
  * charge the span would produce when prorated. `kind` is Prorated for an
- * extension, Credit for a shortening, null when the end does not move.
- * `amount` is the absolute figure; a credit is written negated.
+ * extension that bills and null otherwise. For a shortening `amount` is the
+ * value of the span given up, which Refund returns as far as it was invoiced.
  */
 final readonly class RebasePreview
 {

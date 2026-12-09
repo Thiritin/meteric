@@ -121,7 +121,8 @@ Meteric::setOption(
 ```
 
 Resizing reprices the delta. Raising slots charges the prorated increase;
-lowering credits the prorated difference:
+lowering settles the prorated difference under the
+[downgrade policy](/usage/addons-and-options#reductions-discard-or-refund):
 
 ```php
 Meteric::setOption($item, 'slots', '64', 'quantity', $slotPrice, qty: 64);

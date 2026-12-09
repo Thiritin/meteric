@@ -207,7 +207,7 @@ it('renews on the current price once a deferred change is cancelled', function (
     expect($item->fresh()->price_id)->toBe($small->id);
 });
 
-it('credits the unused value on a credit downgrade', function () {
+it('credits the unused value on a refund downgrade', function () {
     $acc = freshAccount();
     $large = planPrice(3000, 'large');
     $small = planPrice(1000, 'small');
@@ -216,14 +216,16 @@ it('credits the unused value on a credit downgrade', function () {
     $item->setRelation('subscription', $sub);
     $item->setRelation('price', $large);
 
+    $invoice = Meteric::invoicePending($acc);
+
     // Halfway through June: 15.00 of the large plan unused, 5.00 of the small plan owed, one net credit of 10.00.
-    Meteric::changePlan($item, $small, DowngradePolicy::Credit, at: CarbonImmutable::parse('2026-06-16T00:00:00Z'));
+    Meteric::changePlan($item, $small, DowngradePolicy::Refund, at: CarbonImmutable::parse('2026-06-16T00:00:00Z'));
 
     $charges = Charge::where('subscription_id', $sub->id)->get();
     expect($item->fresh()->price_id)->toBe($small->id)
-        ->and($charges)->toHaveCount(2)                       // base 3000 + net credit
-        ->and($charges->where('amount_minor', -1000)->count())->toBe(1)
-        ->and((int) $charges->sum('amount_minor'))->toBe(2000);
+        ->and($charges)->toHaveCount(1)                       // base 3000 only
+        ->and((int) $charges->sum('amount_minor'))->toBe(3000)
+        ->and($invoice->fresh()->creditNotes()->sole()->amount_minor)->toBe(1000);
 });
 
 it('cancels immediately', function () {

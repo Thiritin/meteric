@@ -18,7 +18,7 @@ account stores its own currency, which overrides this once set.
 ```php
 'proration' => [
     'unit' => env('METERIC_PRORATION_UNIT', 'second'), // second | day
-    'downgrade' => env('METERIC_DOWNGRADE_POLICY', 'credit'), // credit | discard
+    'downgrade' => env('METERIC_DOWNGRADE_POLICY', 'discard'), // discard | refund
 ],
 ```
 
@@ -28,10 +28,13 @@ whole days.
 `downgrade` is the `DowngradePolicy` a reduction takes when the call names none:
 `removeAddon`, `setAddonQuantity`, `setOption`, `chooseOption`, `setQuantity`,
 the swapped-out member of `addAddon`, `switchTerm`, and a prorated shortening in
-`rebasePeriod`. `credit` books the unused value as a pending negative line on the
-next invoice. `discard` forfeits it. A host that never credits sets `discard`,
-so a new call site that forgets the argument cannot credit either. `changePlan`
-keeps its own fallback, the product's policy and then `defer`.
+`rebasePeriod`. `discard` forfeits the unused value. `refund` returns it as
+credit notes against the invoices that billed it, so a value going back to a
+customer is always a document against its invoice; what the note becomes, a card
+refund or an account balance, is the host's decision. `discard` is the default
+because a call that names no policy must never return money the host did not
+mean to give back. `changePlan` keeps its own fallback, the product's policy and
+then `defer`.
 
 ## Rounding
 

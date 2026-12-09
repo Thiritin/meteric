@@ -7,6 +7,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Event;
 use Meteric\Enums\BillingMode;
+use Meteric\Enums\DowngradePolicy;
 use Meteric\Enums\InvoiceSchedule;
 use Meteric\Enums\SubscriptionState;
 use Meteric\Events\InvoiceIssued;
@@ -14,6 +15,7 @@ use Meteric\Events\InvoiceOverdue;
 use Meteric\Events\SubscriptionPastDue;
 use Meteric\Events\SubscriptionRenewed;
 use Meteric\Facades\Meteric;
+use Meteric\Models\CreditNote;
 use Meteric\Models\Invoice;
 use Meteric\Models\SubscriptionItem;
 use Meteric\Tests\Scenarios\Story;
@@ -170,7 +172,29 @@ it('bills the first period when the trial ends', function () {
         ->and($first->lines()->first()->charge->covers->start->toDateString())->toBe('2026-03-24')
         ->and($sub->fresh()->state)->toBe(SubscriptionState::Active)
         ->and($sub->fresh()->current_period->end->toDateString())->toBe('2026-04-24');
-})->todo('the deferred first period after a trial is never billed and the state stays trialing');
+});
+
+// A trial bills nothing, so a change inside it settles nothing: no proration for an
+// upgrade, no note for a refunded downgrade. The first month bills the new plan whole.
+it('changes plan during a trial without charging or refunding trial time', function (string $from, string $to, ?DowngradePolicy $downgrade, int $first) {
+    Story::at('2026-03-10 12:00');
+    $acme = Story::acme();
+    $plans = ['Server S' => Story::plan('Server S', 1000), 'Server L' => Story::plan('Server L', 3000)];
+    $sub = Meteric::subscribe()->account($acme)->add($plans[$from])->trialDays(14)->create();
+
+    Meteric::changePlan($sub->items->first(), $plans[$to], $downgrade, at: Story::at('2026-03-15 12:00'));
+    $duringTrial = Meteric::invoicePending($acme);
+
+    Story::at('2026-03-24 12:00');
+    $this->artisan('meteric:run')->assertSuccessful();
+
+    expect($duringTrial)->toBeNull()
+        ->and(CreditNote::count())->toBe(0)
+        ->and(Story::lines(Invoice::query()->sole()))->toBe([[$to, 'recurring', $first]]);
+})->with([
+    'upgrade' => ['Server S', 'Server L', null, 3000],
+    'refunded downgrade' => ['Server L', 'Server S', DowngradePolicy::Refund, 1000],
+]);
 
 it('flags an unpaid renewal invoice overdue and the subscription past due', function () {
     Event::fake([SubscriptionPastDue::class, InvoiceOverdue::class]);

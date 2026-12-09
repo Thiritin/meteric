@@ -46,7 +46,7 @@ final class UnusedCharges
         $charges = Models::query(Charge::class)
             ->where('line_group', $item->id)
             ->where('state', '<>', ChargeState::Void->value)
-            ->whereNotIn('kind', [LineKind::Usage->value, LineKind::Discount->value, LineKind::Credit->value])
+            ->whereNotIn('kind', [LineKind::Usage->value, LineKind::Discount->value])
             ->where('amount_minor', '>', 0)
             ->whereNotNull('covers')
             ->whereRaw('upper(covers) > ?', [$at])

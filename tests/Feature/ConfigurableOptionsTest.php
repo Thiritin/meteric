@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Meteric\Enums\DowngradePolicy;
 use Meteric\Enums\LineKind;
 use Meteric\Enums\OptionType;
 use Meteric\Facades\Meteric;
@@ -287,9 +288,13 @@ it('prices a choice option by the value it moves between', function () {
 
     expect($charge->amount_minor)->toBe(500);
 
-    // Paid back to free: the unused part comes back as a credit.
-    Meteric::chooseOption($item, $free, 1, CarbonImmutable::parse('2026-06-01Z'));
+    // Paid back to free: under Refund the unused part comes back as a credit note.
+    $invoice = Meteric::invoicePending($acc);
+    Meteric::chooseOption($item, $free, 1, CarbonImmutable::parse('2026-06-01Z'), DowngradePolicy::Refund);
 
-    expect(Charge::where('kind', LineKind::Credit)->sole()->amount_minor)->toBe(-500)
+    $note = $invoice->fresh()->creditNotes()->sole();
+    expect($note->amount_minor)->toBe(500)
+        ->and((int) $note->lines()->sum('net_minor'))->toBe(500)
+        ->and(Charge::where('kind', LineKind::Credit)->count())->toBe(0)
         ->and($item->fresh()->options()->where('key', 'game')->first()->price_id)->toBeNull();
 });

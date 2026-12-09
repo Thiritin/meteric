@@ -64,8 +64,12 @@ $subscription = Meteric::subscribe($user)
 
 A trial sets the subscription state to `trialing` and `trial_end` to the start
 instant plus the trial days. During a trial the first cycle is not billed. The builder
-reserves the period but defers the charge. The first renewal after the trial
-bills it. `isOnTrial()` on the subscription tells you where you stand.
+reserves the period but defers the charge. The subscription is due for renewal at
+`trial_end`: the first paid period is then planned and billed as a signup would
+plan it, anchor and first-period policy included, and the state becomes `active`.
+A plan, term or item change during the trial charges nothing and refunds nothing,
+so the first paid period bills the item as it stands when the trial ends.
+`isOnTrial()` on the subscription tells you where you stand.
 
 ## Anchoring and the first period
 
@@ -164,10 +168,15 @@ $item = Meteric::rebasePeriod($item, CarbonImmutable::parse('2026-09-15'));
 Without `$prorate` the dates move and no money does. A postpaid item ignores
 `$prorate`: the moved period is billed for what it ran when it ends. With `$prorate` the span
 between the old end and the new one is charged at the item's full period rate
-as one pending line: kind `Prorated` when extended. A shortening follows
-`$downgrade`: `Credit` writes it as a negative `Credit` line, `Discard` forfeits
-it and writes nothing. Left out, `$downgrade` is `meteric.proration.downgrade`
-(`credit` unless configured). The span is priced as whole cycles at the full amount plus the used
+as one pending line of kind `Prorated` when extended, for the part of the span
+the item's charges do not already cover, so a shortening and an extension in one
+period never bill the same span twice. The line is discounted by the discounts
+that already reduced the period, and none spends a term. A shortening follows
+`$downgrade`: `Refund` returns the span by credit note as far as it was invoiced,
+in the same way as a [refund downgrade](/usage/plan-changes#downgrades), and
+`Discard` forfeits it and writes nothing. Left out, `$downgrade` is
+`meteric.proration.downgrade` (`discard` unless configured); `Defer` throws
+`InvalidArgumentException`. The span is priced as whole cycles at the full amount plus the used
 part of the cycle the remainder starts, prorated through the configured unit.
 
 ```php
@@ -184,12 +193,14 @@ Preview the figure before a person confirms it:
 $preview = Meteric::previewRebase($item, $newEnd);
 
 $preview->period;   // Period the item would move to
-$preview->kind;     // LineKind::Prorated, LineKind::Credit, or null when the end does not move
-$preview->amount;   // Money, absolute; a credit is written negated
+$preview->kind;     // LineKind::Prorated for an extension, otherwise null
+$preview->amount;   // Money, absolute: the extension's charge, or the value of the span a shortening gives up
 $preview->toArray();
 ```
 
-`previewRebase()` writes nothing and runs the same guards. Both throw
+A shortening's `amount` is priced before discounts, so a `Refund` note for it can
+come to less after the discount share and the cap. `previewRebase()` writes
+nothing and runs the same guards. Both throw
 `Meteric\Exceptions\PeriodNotRebasable` when the item is not active, has no
 period, is not recurring, or `$newEnd` is not after the period start.
 
@@ -221,7 +232,9 @@ Meteric::cancel($subscription, CarbonImmutable::parse('2026-12-01'));
 ```
 
 Cancellation does not refund. A [postpaid](/usage/products-and-prices#billing-mode)
-item is billed for the part of the period it ran up to the cancel.
+item is billed for the part of the period it ran up to the cancel. A prepaid item
+whose scheduled cancel falls inside its next period is billed for that period only
+up to the cancel date, as one `Prorated` line, and the cancellation then ends it.
 
 `now` cancels the items and the subscription immediately (state `Canceled`,
 fires `SubscriptionCanceled`). Usage recorded in the running period up to that

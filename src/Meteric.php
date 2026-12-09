@@ -450,7 +450,7 @@ final class Meteric
         return app(SubscriptionManager::class)->clearPriceOverride($item);
     }
 
-    /** Move an item's period end, keeping the start; optionally charge or credit the span at the full rate. */
+    /** Move an item's period end, keeping the start; optionally charge an extension or refund a shortening at the full rate. */
     public function rebasePeriod(SubscriptionItem $item, CarbonImmutable $newEnd, bool $prorate = false, ?CarbonImmutable $at = null, ?DowngradePolicy $downgrade = null): SubscriptionItem
     {
         return app(SubscriptionManager::class)->rebasePeriod($item, $newEnd, $prorate, $at, $downgrade);
@@ -462,7 +462,7 @@ final class Meteric
         return app(SubscriptionManager::class)->previewRebase($item, $newEnd, $at);
     }
 
-    /** Settle the running period and open a new one from $at on the new price's term. Discard forfeits the unused credit. */
+    /** Settle the running period and open a new one from $at on the new price's term. Refund returns the unused value by credit note, Discard forfeits it. */
     public function switchTerm(SubscriptionItem $item, Price $newPrice, ?CarbonImmutable $at = null, ?DowngradePolicy $downgrade = null): SubscriptionItem
     {
         return app(SubscriptionManager::class)->switchTerm($item, $newPrice, $at, $downgrade);
@@ -545,7 +545,7 @@ final class Meteric
         return app(SubscriptionManager::class)->markOverdue($at);
     }
 
-    /** Book an addon on an item (prorated). Group members are swapped, credited unless $downgrade is Discard. */
+    /** Book an addon on an item (prorated). Group members are swapped, refunded or forfeited under $downgrade. */
     public function addAddon(SubscriptionItem $item, Price $price, ?string $group = null, float $qty = 1, ?CarbonImmutable $at = null, ?DowngradePolicy $downgrade = null): Addon
     {
         return app(ItemManager::class)->addAddon($item, $price, $group, $qty, $at, $downgrade);

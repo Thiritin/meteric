@@ -112,6 +112,16 @@ class Discount extends MetericModel
         ])->save();
     }
 
+    /** Give back one spent term, as when the period that spent it is written off. A canceled discount stays canceled. */
+    public function restoreTerm(): void
+    {
+        if ($this->terms_used <= 0 || $this->state === DiscountState::Canceled) {
+            return;
+        }
+
+        $this->forceFill(['terms_used' => $this->terms_used - 1, 'state' => DiscountState::Active])->save();
+    }
+
     /** Stop a discount before its terms are spent. Terminal. */
     public function cancel(): void
     {

@@ -31,6 +31,7 @@ use Meteric\Subscriptions\OrderBuilder;
 use Meteric\Subscriptions\OrderManager;
 use Meteric\Subscriptions\SubscriptionBuilder;
 use Meteric\Subscriptions\SubscriptionManager;
+use Meteric\Subscriptions\UnusedRefund;
 use Meteric\Support\SystemClock;
 use Meteric\Tax\TaxResolverManager;
 use Meteric\Tax\Vies\Vies;
@@ -116,12 +117,15 @@ final class MetericServiceProvider extends ServiceProvider
             prorator: $app->make(Prorator::class),
             accruer: $app->make(ChargeAccruer::class),
             usage: $app->make(UsageRollup::class),
+            refund: $app->make(UnusedRefund::class),
+            planner: $app->make(PeriodPlanner::class),
         ));
 
         $this->app->singleton(ItemManager::class, fn ($app) => new ItemManager(
             clock: $app->make(Clock::class),
             prorator: $app->make(Prorator::class),
             accruer: $app->make(ChargeAccruer::class),
+            refund: $app->make(UnusedRefund::class),
         ));
 
         // Fresh builder per subscribe (stateful).

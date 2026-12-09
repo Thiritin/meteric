@@ -34,11 +34,13 @@ use Meteric\Models\BillingAccount;
 use Meteric\Models\Charge;
 use Meteric\Models\CreditNote;
 use Meteric\Models\CreditNoteLine;
+use Meteric\Models\Discount;
 use Meteric\Models\Invoice;
 use Meteric\Models\InvoiceLine;
 use Meteric\Models\Payment;
 use Meteric\Models\PaymentAllocation;
 use Meteric\Models\Refund;
+use Meteric\Models\Subscription;
 use Meteric\Support\Models;
 use Throwable;
 
@@ -125,6 +127,23 @@ final class InvoiceManager
 
             return $this->issue($account, $currency, $charges);
         });
+    }
+
+    /**
+     * Invoice one subscription's pending charges and nothing else of the
+     * account, as an order's own document. Schedule and `force` behave as in
+     * invoicePending().
+     */
+    public function invoiceSubscription(Subscription $sub, bool $force = false): ?Invoice
+    {
+        $account = Models::query(BillingAccount::class)->findOrFail($sub->account_id);
+        if (! $force && $account->defersInvoicing()) {
+            return null;
+        }
+
+        return DB::transaction(fn (): ?Invoice => $this->issue($account, $sub->currency, $this->pendingCharges([$account->id], $sub->currency)
+            ->where('subscription_id', $sub->id)
+            ->values()));
     }
 
     /**
@@ -567,6 +586,10 @@ final class InvoiceManager
                 }
                 if ($voidCharges && ! $charge->trashed() && $charge->state !== ChargeState::Settled) {
                     $charge->void();
+                    // The period it discounted is written off, so the term it spent comes back.
+                    if ($charge->origin_type === 'discount' && ($charge->metadata['term'] ?? false)) {
+                        Models::query(Discount::class)->find($charge->origin_id)?->restoreTerm();
+                    }
                 } else {
                     $charge->revertToPending();
                 }

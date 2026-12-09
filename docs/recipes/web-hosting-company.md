@@ -294,8 +294,8 @@ renewal bills Pro in full.
 ## Downgrade Pro to Starter (defer or discard)
 
 `Defer` and `Discard` move no money mid-cycle and differ only on *when* the
-cheaper plan takes effect. `Credit` and `Refund` swap at once and give back the
-unused Pro value less what Starter costs for the rest of the cycle, see
+cheaper plan takes effect. `Refund` swaps at once and returns the unused Pro
+value less what Starter costs for the rest of the cycle as a credit note, see
 [Downgrades](/usage/plan-changes#downgrades).
 
 ```php
@@ -304,7 +304,7 @@ use Meteric\Enums\DowngradePolicy;
 // Keep Pro until the paid period ends, then renew on Starter.
 Meteric::changePlan($item, $starter, DowngradePolicy::Defer);
 
-// Drop to Starter immediately. Unused Pro value is forfeited, no credit.
+// Drop to Starter immediately. Unused Pro value is forfeited.
 Meteric::changePlan($item, $starter, DowngradePolicy::Discard);
 ```
 

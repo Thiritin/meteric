@@ -94,6 +94,12 @@ class Subscription extends MetericModel
         return $this->trial_end !== null && $this->trial_end->isFuture();
     }
 
+    /** Whether $at falls before the trial ends: nothing has been billed for it. */
+    public function onTrialAt(CarbonImmutable $at): bool
+    {
+        return $this->trial_end !== null && $at->lessThan($this->trial_end);
+    }
+
     /** Earliest item period end = subscription-level renewal moment. */
     public function nextRenewalAt(): ?CarbonImmutable
     {
@@ -111,6 +117,8 @@ class Subscription extends MetericModel
                 SubscriptionState::Trialing->value,
                 SubscriptionState::PastDue->value,
             ])
-            ->whereRaw('upper(current_period) <= ?', [$at]);
+            ->where(fn (Builder $q) => $q->whereRaw('upper(current_period) <= ?', [$at])
+                // A trial ending is due: its first paid period bills then.
+                ->orWhere(fn (Builder $q) => $q->where('state', SubscriptionState::Trialing->value)->where('trial_end', '<=', $at)));
     }
 }

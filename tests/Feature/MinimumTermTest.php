@@ -162,7 +162,8 @@ it('still terminates immediately inside the term', function () {
 it('compares a plan change only between prices on the same cycle', function () {
     // `amountFor()` is one period's amount and normalises nothing, so a yearly
     // price is a bigger number than a monthly one whatever it costs to run for
-    // a year. Reading that as a direction would refuse a cycle switch.
+    // a year. A plan change therefore refuses another cycle outright rather
+    // than reading the figures as a direction; that move is switchTerm().
     $product = minTermProduct(12);
     $yearly = minTermPrice($product, 20000, interval: 'year');
     $sub = minTermSub(minTermAccount(), $yearly);
@@ -170,22 +171,22 @@ it('compares a plan change only between prices on the same cycle', function () {
 
     $monthly = minTermPrice(minTermProduct(), 2000);
 
-    Meteric::changePlan($item, $monthly);
-
-    expect($item->fresh()->pending_change['price_id'] ?? $item->fresh()->price_id)->toBe($monthly->id)
+    expect(fn () => Meteric::changePlan($item, $monthly))->toThrow(InvalidArgumentException::class);
+    expect($item->fresh()->price_id)->toBe($yearly->id)
         ->and($item->fresh()->committed_until->toDateString())->toBe('2038-06-01');
 });
 
-it('lets a cycle switch upwards through the guard as well', function () {
+it('lets a cycle switch upwards through switchTerm and keeps the commitment', function () {
     $product = minTermProduct(12);
     $sub = minTermSub(minTermAccount(), minTermPrice($product, 2000));
     $item = $sub->items()->first();
 
     $yearly = minTermPrice(minTermProduct(), 20000, interval: 'year');
 
-    Meteric::changePlan($item, $yearly);
+    Meteric::switchTerm($item, $yearly, CarbonImmutable::parse('2026-06-16Z'));
 
-    expect($item->fresh()->committed_until->toDateString())->toBe('2027-06-01');
+    expect($item->fresh()->price_id)->toBe($yearly->id)
+        ->and($item->fresh()->committed_until->toDateString())->toBe('2027-06-01');
 });
 
 it('refuses a cheaper plan inside the term and allows a dearer one', function () {

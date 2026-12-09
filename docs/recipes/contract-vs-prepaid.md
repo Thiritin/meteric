@@ -118,6 +118,6 @@ See [Subscriptions](/usage/subscriptions) for the cancel mechanics.
 | On overdue | `pause()` + suspend | keep billing, dun |
 | Cancel timing | `'now'` | `'period_end'` or a boundary date |
 
-The downgrade policy also takes `Credit` (credit the unused value on the next
-invoice) and `Refund` (issue a credit note). See
+The downgrade policy also takes `Refund`, which issues a credit note for the
+unused value against the invoice that billed it. See
 [Upgrades and downgrades](/usage/plan-changes).

@@ -36,7 +36,7 @@ package:
 - `config['minimum_term_periods']` is how many periods a sale is committed for before it may be cancelled; it falls back to the [catalog default](#catalog-defaults) and then to `0`. Read it with `minimumTerm()`, and override it on one price with the `minimum_term_periods` column. See [Minimum term](/usage/subscriptions#minimum-term).
 
 All three keys are validated on write. `config['downgrade']` must be a valid
-`DowngradePolicy` value (`defer`, `discard`, `credit`, `refund`), and
+`DowngradePolicy` value (`defer`, `discard`, `refund`), and
 `config['cancel_notice_days']` and `config['minimum_term_periods']` non-negative
 integers, or the assignment throws `InvalidArgumentException`. Any other key, a
 provisioner name or another host setting of your own, passes through untouched.

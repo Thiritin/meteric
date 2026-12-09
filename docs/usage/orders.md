@@ -48,7 +48,7 @@ provisioning (`'1024'`) and a display `label` (`'1 GB RAM'`) side by side.
 - `currency(string $currency)`: override the currency.
 - `anchor(AnchorMode $mode, ?int $day = null)`: align the billing cycle (e.g. `FixedDay, 1`).
 - `firstPeriod(FirstPeriodPolicy $policy)`: how the first partial period is billed.
-- `trialDays(int $days)`: trial length. A trial defers the first period's charge and starts the subscription `Trialing`; setup fees are still due now.
+- `trialDays(int $days)`: trial length. A trial defers the first period's charge and starts the subscription `Trialing`; setup fees are still due now. The first paid period bills when the trial ends, as a signup would bill it, and the subscription becomes `Active`.
 - `at(CarbonImmutable $at)`: price as of a fixed instant (deterministic).
 - `tax(TaxContext $context)`: price under an explicit tax context instead of the account's profile.
 - `expiresIn(?int $minutes)`: override the pending TTL. Null leaves the configured default; `0` keeps the order open with no expiry, for an order held for approval.
@@ -189,9 +189,9 @@ model leaves it alone.
 everything in one transaction: a `Subscription` with its items, addons, and
 options, and a Paid invoice built from the frozen amounts. The invoice is issued
 at once even for an account on a `collective` schedule, because the payment has
-to land on it. It takes every pending charge of the account in the order's
-currency, so a charge that was already pending rides along and the invoice is
-left partly paid.
+to land on it. It holds only the new subscription's charges, so other pending
+charges of the account stay pending for their own invoice and the payment
+settles exactly what the order froze.
 
 ```php
 use Meteric\Facades\Meteric;
@@ -290,7 +290,8 @@ Meteric::confirmOrder($order);
 
 `confirmOrder()` materializes the subscription the same way, with no payment
 recorded. It does not require a zero total: confirming an order that owes
-something issues its invoice open, to be paid on invoice, and on an account with
+something issues its invoice open, holding only the new subscription's charges,
+to be paid on invoice, and on an account with
 a `collective` schedule the charges stay pending for the next collective
 invoice. It throws if the order is not pending.
 
