@@ -107,8 +107,12 @@ $cycle = Meteric::billingCycle($item);   // a Period, or null before activation
 
 $used = $tenantApi->trafficBetween($cycle->start, $cycle->end); // cycle to date
 
-Meteric::recordUsage($item, 'traffic', $used, key: "traffic-{$cycle->start->toDateString()}");
+Meteric::recordUsage($item, 'traffic', $used, key: "traffic-{$item->id}-".now()->timestamp);
 ```
+
+Give each reading its own key. A key that was already recorded returns the
+first reading unchanged, so one key per cycle would hold the counter at its
+first value for the whole cycle.
 
 ## Rolling up
 

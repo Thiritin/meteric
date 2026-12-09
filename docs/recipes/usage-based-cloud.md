@@ -186,11 +186,12 @@ Meteric::recordUsage(
     item: $meterItem,
     dimension: 'traffic',
     quantity: $used,
-    key: "traffic-{$cycle->start->toDateString()}",  // one key per cycle
+    key: "traffic-{$meterItem->id}-".now()->timestamp,  // one key per reading
 );
 ```
 
-Record the counter once near close, or each time it changes. The next cycle
+Record the counter once near close, or each time it changes, with a key per
+reading: a key already recorded keeps its first value. The next cycle
 starts fresh because rollup only reads records inside the window.
 
 ## Monthly rollup
@@ -237,7 +238,7 @@ $account = BillingAccount::firstOrCreate(
 $invoice = Meteric::invoicePending($account);
 
 foreach ($invoice->lines as $line) {
-    // €20.00 base fee, plus one usage line per dimension over its allowance
+    // €20.00 base fee, plus one usage line per dimension with usage (0.00 within its allowance)
 }
 ```
 
