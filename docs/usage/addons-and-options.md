@@ -135,6 +135,7 @@ setOption(
     ?float $min = null,
     ?float $max = null,
     ?string $label = null,
+    ?DowngradePolicy $downgrade = null,
 ): ItemOption
 ```
 
@@ -368,7 +369,7 @@ value's price off the catalog, then calls `setOption` for you:
 Meteric::chooseOption($item, $ipv4, qty: 8); // 8 IPv4 addresses, priced by tier
 ```
 
-`chooseOption(SubscriptionItem $item, ProductOptionValue $value, float $qty = 1, ?CarbonImmutable $at = null)`.
+`chooseOption(SubscriptionItem $item, ProductOptionValue $value, float $qty = 1, ?CarbonImmutable $at = null, ?DowngradePolicy $downgrade = null)`.
 
 ## Displaying options in a form
 
