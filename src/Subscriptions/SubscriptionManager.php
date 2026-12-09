@@ -22,6 +22,7 @@ use Meteric\Enums\DiscountsOnSwitch;
 use Meteric\Enums\DowngradePolicy;
 use Meteric\Enums\InvoiceState;
 use Meteric\Enums\ItemState;
+use Meteric\Enums\LateRenewal;
 use Meteric\Enums\LineKind;
 use Meteric\Enums\SubscriptionState;
 use Meteric\Enums\UpgradePolicy;
@@ -61,11 +62,14 @@ final class SubscriptionManager
 
     /**
      * Accrue the next cycle for every due item (catches up missed periods).
-     * Idempotent — the billing-period guard prevents double billing.
+     * Idempotent — the billing-period guard prevents double billing. Under
+     * LateRenewal::Restart an item whose period ended before $at settles that
+     * period and opens one fresh period from $at instead, its pending change
+     * and discounts applied; the gap between them is never billed.
      *
      * @return list<Charge>
      */
-    public function renew(Subscription $sub, ?CarbonImmutable $at = null): array
+    public function renew(Subscription $sub, ?CarbonImmutable $at = null, ?LateRenewal $late = null): array
     {
         $at ??= $this->clock->now();
         $created = [];
@@ -76,10 +80,10 @@ final class SubscriptionManager
             return $created;
         }
 
-        $created = DB::transaction(function () use ($sub, $at, &$created): array {
+        $created = DB::transaction(function () use ($sub, $at, $late, &$created): array {
             foreach ($sub->items()->where('state', ItemState::Active->value)->get() as $item) {
                 $item->setRelation('subscription', $sub);
-                $created = array_merge($created, $this->endTrial($item, $at), $this->renewItem($item, $at));
+                $created = array_merge($created, $this->endTrial($item, $at), $this->renewItem($item, $at, $late ?? LateRenewal::CatchUp));
             }
 
             if ($sub->state === SubscriptionState::Trialing && $sub->trial_end !== null && $sub->trial_end <= $at) {
@@ -204,7 +208,7 @@ final class SubscriptionManager
     }
 
     /** @return list<Charge> */
-    private function renewItem(SubscriptionItem $item, CarbonImmutable $at): array
+    private function renewItem(SubscriptionItem $item, CarbonImmutable $at, LateRenewal $late = LateRenewal::CatchUp): array
     {
         $created = [];
         $price = $item->price;
@@ -227,8 +231,13 @@ final class SubscriptionManager
             if ($cancelAt !== null && $item->current_period->end >= $cancelAt) {
                 break;
             }
+            // Restarted late, the item opens its period at $at; a cancellation in the gap leaves nothing to open.
+            $lapsed = $late === LateRenewal::Restart && $item->current_period->end < $at;
+            if ($lapsed && $cancelAt !== null && $cancelAt <= $at) {
+                break;
+            }
             $this->applyPendingChange($item);
-            $next = $item->price->recurrence()->period($item->current_period->end);
+            $next = $item->price->recurrence()->period($lapsed ? $at : $item->current_period->end);
 
             // A cancellation inside the next period bills it only up to the cancel date.
             if ($cancelAt !== null && $cancelAt < $next->end && ! $this->accruer->inArrears($item)) {

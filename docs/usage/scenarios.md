@@ -50,6 +50,11 @@ account pays no VAT, so gross equals net unless the row says otherwise.
 | Renewal of a period charged at its start | Postpaid, billed before postpaid timing | A period already charged at its start is not charged again at its end. | `tests/Scenarios/RenewalScenarioTest.php` |
 | Retry, early renewal, the billing run | Prepaid | A window is billed once; an early renewal bills the next period and the boundary adds nothing; a late run catches up every missed cycle. | `tests/Scenarios/RenewalScenarioTest.php` |
 | Renewal | Immediate or collective schedule | Immediate issues one invoice per renewal; collective pools them until the collection day. | `tests/Scenarios/RenewalScenarioTest.php` |
+| Late renewal, restarted | Prepaid monthly, on time, one day, ten days and two periods late | On time the month follows on from the old end; late it runs from the renewal and costs one month, the gap unbilled. The default catches up instead. | `tests/Scenarios/RenewalScenarioTest.php` |
+| Late renewal, restarted | Prepaid, retried, restarted again, then the tick | The fresh period is billed once. | `tests/Scenarios/RenewalScenarioTest.php` |
+| Late renewal, restarted | Prepaid, discount with terms left, deferred term change | The discount spends a term on the fresh period; the deferred yearly price lands on it. | `tests/Scenarios/RenewalScenarioTest.php` |
+| Late renewal, restarted | Postpaid with usage | The period that ran bills with its usage, the gap's usage is never billed, the fresh period bills at its end. | `tests/Scenarios/RenewalScenarioTest.php` |
+| Renewal gate | Two subscriptions, one refused | The tick renews the one the gate allows and leaves the other. | `tests/Scenarios/RenewalScenarioTest.php` |
 | Overdue | Prepaid | An unpaid invoice is flagged once and the subscription goes past due, but still renews. | `tests/Scenarios/RenewalScenarioTest.php` |
 | Trial end | Prepaid | The first paid period bills when the trial ends, and a plan change during the trial charges and refunds nothing. | `tests/Scenarios/RenewalScenarioTest.php` |
 | Cancel at period end | Prepaid, postpaid flat or postpaid usage | The final window is billed and nothing after it. | `tests/Scenarios/CancellationScenarioTest.php` |

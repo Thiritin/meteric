@@ -17,6 +17,7 @@ use Meteric\Enums\DiscountState;
 use Meteric\Enums\DowngradePolicy;
 use Meteric\Enums\InvoiceSchedule;
 use Meteric\Enums\InvoiceSplit;
+use Meteric\Enums\LateRenewal;
 use Meteric\Enums\LineKind;
 use Meteric\Enums\UpgradePolicy;
 use Meteric\Exceptions\AccountNotTransferable;
@@ -422,10 +423,10 @@ final class Meteric
         return app(OrderManager::class)->expireDue($at);
     }
 
-    /** Accrue the next cycle for all due items of a subscription (idempotent). */
-    public function renew(Subscription $sub, ?CarbonImmutable $at = null): array
+    /** Accrue the next cycle for all due items of a subscription (idempotent). $late Restart opens one period from $at on an item whose period ended before it. */
+    public function renew(Subscription $sub, ?CarbonImmutable $at = null, ?LateRenewal $late = null): array
     {
-        return app(SubscriptionManager::class)->renew($sub, $at);
+        return app(SubscriptionManager::class)->renew($sub, $at, $late);
     }
 
     /** Bill one item a bespoke amount instead of its product's published price. */

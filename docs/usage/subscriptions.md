@@ -151,6 +151,50 @@ use Meteric\Models\Subscription;
 Subscription::dueForRenewal(CarbonImmutable::now())->get();
 ```
 
+### Renewing after the period ran out
+
+By default a renewal after the boundary catches up: it bills the period that
+followed the old one, and every later one that elapsed, so the periods stay end to
+end. Where a period is bought rather than owed, a customer who renews ten days late
+would pay for a month and get twenty days. `LateRenewal::Restart` opens one fresh
+period from `$at` instead and never bills the gap:
+
+```php
+use Meteric\Enums\LateRenewal;
+
+Meteric::renew($subscription, CarbonImmutable::now(), LateRenewal::Restart);
+```
+
+Only an item whose period ended before `$at` restarts; one renewed on time or early
+follows on from its period end as before. The period that ran is settled first (an
+in-arrears item bills it), a deferred change lands on the fresh period, and a
+discount with terms left spends one on it. Usage recorded in the gap falls in no
+period and is never billed; roll up the period that ran before renewing, as
+`meteric:run` does. A cancellation inside the gap leaves nothing to renew. Once
+renewed, the period runs past any later `$at`, so a retry, a later restart or the
+tick finds nothing due.
+
+### Keeping the tick off a subscription
+
+`meteric:run` renews every due subscription. A site that renews some itself, such as
+periods bought only when the customer pays, binds `Meteric\Contracts\RenewalGate`
+in its own provider. The tick skips a subscription the gate refuses, usage rollup
+included, and leaves it for the host's own `renew()` call:
+
+```php
+use Meteric\Contracts\RenewalGate;
+use Meteric\Models\Subscription;
+
+$this->app->bind(RenewalGate::class, fn () => new class implements RenewalGate {
+    public function renewsOnTick(Subscription $subscription): bool
+    {
+        return ! ($subscription->metadata['renews_on_payment'] ?? false);
+    }
+});
+```
+
+Nothing bound renews every due subscription.
+
 ## Rebase a period
 
 Staff sometimes move a service's paid-until date by hand: a goodwill extension,

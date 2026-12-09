@@ -49,7 +49,7 @@ use Meteric\Models\Payment;
  * @method static \Meteric\Models\Discount cancelDiscount(\Meteric\Models\Discount $discount)
  * @method static \Meteric\Models\Order cancelOrder(\Meteric\Models\Order $order)
  * @method static int expireOrders(?\Carbon\CarbonImmutable $at = null)
- * @method static array renew(\Meteric\Models\Subscription $sub, ?\Carbon\CarbonImmutable $at = null)
+ * @method static array renew(\Meteric\Models\Subscription $sub, ?\Carbon\CarbonImmutable $at = null, ?\Meteric\Enums\LateRenewal $late = null)
  * @method static \Meteric\Models\SubscriptionItem overridePrice(\Meteric\Models\SubscriptionItem $item, int $amountMinor)
  * @method static list<\Meteric\Models\Charge> repriceAccrual(\Meteric\Models\SubscriptionItem $item)
  * @method static \Meteric\Models\SubscriptionItem clearPriceOverride(\Meteric\Models\SubscriptionItem $item)

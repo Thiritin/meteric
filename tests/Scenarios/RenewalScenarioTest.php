@@ -6,10 +6,14 @@ use Brick\Money\Money;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Event;
+use Meteric\Contracts\RenewalGate;
+use Meteric\Enums\Aggregation;
 use Meteric\Enums\BillingMode;
 use Meteric\Enums\DowngradePolicy;
 use Meteric\Enums\InvoiceSchedule;
+use Meteric\Enums\LateRenewal;
 use Meteric\Enums\SubscriptionState;
+use Meteric\Enums\UpgradePolicy;
 use Meteric\Events\InvoiceIssued;
 use Meteric\Events\InvoiceOverdue;
 use Meteric\Events\SubscriptionPastDue;
@@ -17,7 +21,10 @@ use Meteric\Events\SubscriptionRenewed;
 use Meteric\Facades\Meteric;
 use Meteric\Models\CreditNote;
 use Meteric\Models\Invoice;
+use Meteric\Models\MeterDimension;
+use Meteric\Models\Subscription;
 use Meteric\Models\SubscriptionItem;
+use Meteric\Pricing\DiscountSpec;
 use Meteric\Tests\Scenarios\Story;
 
 uses(RefreshDatabase::class);
@@ -248,3 +255,149 @@ it('does not bill a postpaid period again when it was charged at its start', fun
         '2026-05-10 12:00' => [1000, 1000],
     ]);
 })->with(['subscribed' => 'subscribed', 'ordered' => 'order']);
+
+// Server S, 10.00 a month prepaid, signed up Mar 10 12:00, paid to Apr 10 12:00. Renewed
+// late under Restart, the new month runs from the moment of renewal and costs one month;
+// the gap is never billed. On time it follows on from Apr 10 as before.
+it('restarts a lapsed prepaid period at the moment it is renewed', function (string $at, string $start, string $end) {
+    Story::at('2026-03-10 12:00');
+    $acme = Story::acme();
+    $sub = Meteric::subscribe()->account($acme)->add(Story::plan('Server S', 1000))->create();
+    Meteric::invoicePending($acme);
+
+    $charges = Meteric::renew($sub, Story::at($at), LateRenewal::Restart);
+    $invoice = Meteric::invoicePending($acme);
+
+    expect($charges)->toHaveCount(1)
+        ->and($charges[0]->covers->start->toDateTimeString())->toBe($start)
+        ->and($charges[0]->covers->end->toDateTimeString())->toBe($end)
+        ->and(Story::lines($invoice))->toBe([['Server S', 'recurring', 1000]])
+        ->and($invoice->total_minor)->toBe(1000)
+        ->and($sub->fresh()->current_period->end->toDateTimeString())->toBe($end);
+})->with([
+    'on time' => ['2026-04-10 12:00', '2026-04-10 12:00:00', '2026-05-10 12:00:00'],
+    'one day late' => ['2026-04-11 12:00', '2026-04-11 12:00:00', '2026-05-11 12:00:00'],
+    'ten days late' => ['2026-04-20 12:00', '2026-04-20 12:00:00', '2026-05-20 12:00:00'],
+    'two periods late' => ['2026-06-01 09:00', '2026-06-01 09:00:00', '2026-07-01 09:00:00'],
+]);
+
+// The same lapse under the default CatchUp bills the month that followed Apr 10.
+it('catches up a lapsed prepaid period by default', function () {
+    Story::at('2026-03-10 12:00');
+    $acme = Story::acme();
+    $sub = Meteric::subscribe()->account($acme)->add(Story::plan('Server S', 1000))->create();
+    Meteric::invoicePending($acme);
+
+    $charges = Meteric::renew($sub, Story::at('2026-04-20 12:00'));
+
+    expect($charges)->toHaveCount(1)
+        ->and($charges[0]->covers->toRange())->toBe('["2026-04-10T12:00:00+00:00","2026-05-10T12:00:00+00:00")');
+});
+
+// A restart is bought once: a retry, a later restart and the tick all find the period paid.
+it('bills a restarted period once', function () {
+    Story::at('2026-03-10 12:00');
+    $acme = Story::acme();
+    $sub = Meteric::subscribe()->account($acme)->add(Story::plan('Server S', 1000))->create();
+    Meteric::invoicePending($acme);
+
+    $first = Meteric::renew($sub, Story::at('2026-04-20 12:00'), LateRenewal::Restart);
+    $retry = Meteric::renew($sub->fresh(), Story::at('2026-04-20 12:00'), LateRenewal::Restart);
+    $later = Meteric::renew($sub->fresh(), Story::at('2026-04-21 12:00'), LateRenewal::Restart);
+    Story::at('2026-04-25 12:00');
+    $this->artisan('meteric:run')->assertSuccessful();
+    Meteric::invoicePending($acme);
+
+    expect($first)->toHaveCount(1)
+        ->and($retry)->toBe([])
+        ->and($later)->toBe([])
+        ->and(renewalInvoices())->toBe([[['Server S', 'recurring', 1000]], [['Server S', 'recurring', 1000]]]);
+});
+
+// 20% off for three terms, applied after the signup was invoiced. Renewed ten days late,
+// the fresh month spends the first: 8.00.
+it('carries a discount with terms left onto a restarted period', function () {
+    Story::at('2026-03-10 12:00');
+    $acme = Story::acme();
+    $sub = Meteric::subscribe()->account($acme)->add(Story::plan('Server S', 1000))->create();
+    Meteric::invoicePending($acme);
+    $discount = Meteric::applyDiscount($sub->items->first(), DiscountSpec::percent('20', 'TWENTY', terms: 3));
+    Meteric::renew($sub->fresh(), Story::at('2026-04-20 12:00'), LateRenewal::Restart);
+
+    expect(Story::lines(Meteric::invoicePending($acme)))->toBe([['Server S', 'recurring', 1000], ['Server S', 'discount', -200]])
+        ->and($discount->fresh()->termsLeft())->toBe(2);
+});
+
+// A move to 100.00 a year deferred to the renewal lands on the restarted period:
+// Apr 20 2026 to Apr 20 2027 at the yearly price.
+it('lands a deferred term change on a restarted period', function () {
+    Story::at('2026-03-10 12:00');
+    $acme = Story::acme();
+    $month = Story::plan('Server S', 1000);
+    $year = Story::plan('Server S', 10000, 'year', product: $month->product);
+    $sub = Meteric::subscribe()->account($acme)->add($month)->create();
+    Meteric::invoicePending($acme);
+    Meteric::changePlan($sub->items->first(), $year, upgrade: UpgradePolicy::Defer, at: Story::at('2026-04-01'));
+
+    $charges = Meteric::renew($sub->fresh(), Story::at('2026-04-20 12:00'), LateRenewal::Restart);
+
+    expect($charges[0]->covers->toRange())->toBe('["2026-04-20T12:00:00+00:00","2027-04-20T12:00:00+00:00")')
+        ->and(Story::lines(Meteric::invoicePending($acme)))->toBe([['Server S', 'recurring', 10000]]);
+});
+
+// Postpaid Server S, 10.00 a month plus storage at 0.02 a GB. 100 GB in the month that ran,
+// 50 GB in the gap, 200 GB in the restarted month. The month that ran bills when the
+// renewal settles it, its usage rolled up first as meteric:run does, the restarted one at
+// its end, and the gap's 50 GB falls in no period, so it is never billed.
+it('settles the period that ran and bills nothing for the gap when a postpaid item restarts', function () {
+    Story::at('2026-03-10 12:00');
+    $acme = Story::acme();
+    $plan = Story::plan('Server S', 1000, mode: BillingMode::InArrears);
+    MeterDimension::create([
+        'product_id' => $plan->product_id, 'key' => 'storage', 'unit' => 'GB',
+        'aggregation' => Aggregation::Sum, 'rate' => '0.02000000', 'currency' => 'EUR', 'included_qty' => 0,
+    ]);
+    $sub = Meteric::subscribe()->account($acme)->add($plan)->create();
+    $item = $sub->items->first();
+    Meteric::recordUsage($item, 'storage', 100, Story::at('2026-03-20'), 'ran');
+    Meteric::recordUsage($item, 'storage', 50, Story::at('2026-04-15'), 'gap');
+
+    Story::at('2026-04-20 12:00');
+    Meteric::rollupUsage($item, $item->current_period);
+    Meteric::renew($sub, Story::at('2026-04-20 12:00'), LateRenewal::Restart);
+    $ran = Meteric::invoicePending($acme);
+    Meteric::recordUsage($item->fresh(), 'storage', 200, Story::at('2026-05-01'), 'restarted');
+    Story::at('2026-05-20 12:00');
+    $this->artisan('meteric:run')->assertSuccessful();
+
+    expect(Story::lines($ran))->toBe([['Server S', 'recurring', 1000], ['Server S', 'usage', 200]])
+        ->and(renewalInvoices())->toBe([
+            [['Server S', 'recurring', 1000], ['Server S', 'usage', 200]],
+            [['Server S', 'recurring', 1000], ['Server S', 'usage', 400]],
+        ]);
+});
+
+// A host that renews some subscriptions itself keeps the tick off them.
+it('leaves a subscription the renewal gate refuses to the host', function () {
+    Story::at('2026-03-10 12:00');
+    $acme = Story::acme();
+    $kept = Meteric::subscribe()->account($acme)->add(Story::plan('Server S', 1000))->create();
+    $left = Meteric::subscribe()->account($acme)->add(Story::plan('Server M', 2000))->create();
+    Meteric::invoicePending($acme);
+    app()->instance(RenewalGate::class, new class($left->id) implements RenewalGate
+    {
+        public function __construct(private string $refused) {}
+
+        public function renewsOnTick(Subscription $subscription): bool
+        {
+            return $subscription->id !== $this->refused;
+        }
+    });
+
+    Story::at('2026-04-10 12:00');
+    $this->artisan('meteric:run')->assertSuccessful();
+
+    expect($kept->fresh()->current_period->end->toDateString())->toBe('2026-05-10')
+        ->and($left->fresh()->current_period->end->toDateString())->toBe('2026-04-10')
+        ->and(Invoice::count())->toBe(2);
+});

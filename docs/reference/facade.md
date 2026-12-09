@@ -16,10 +16,12 @@ set the account on the builder. End the chain with `->create()`, or with
 `->checkout()` to create the subscription and immediately invoice the first
 cycle. See [Subscriptions](/usage/subscriptions).
 
-#### `renew(Subscription $sub, ?CarbonImmutable $at = null): array`
+#### `renew(Subscription $sub, ?CarbonImmutable $at = null, ?LateRenewal $late = null): array`
 
 Accrue the next cycle for every due item, rolling forward through elapsed
-periods. Idempotent. Returns the created charges.
+periods. Idempotent. Returns the created charges. `LateRenewal::Restart` opens one
+period from `$at` on an item whose period ended before it, and the gap is never
+billed. See [Renewing after the period ran out](/usage/subscriptions#renewing-after-the-period-ran-out).
 
 #### `changePlan(SubscriptionItem $item, Price $newPrice, ?DowngradePolicy $downgrade = null, ?UpgradePolicy $upgrade = null, ?CarbonImmutable $at = null, ?DiscountsOnSwitch $discounts = null): SubscriptionItem`
 

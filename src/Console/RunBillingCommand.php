@@ -7,6 +7,7 @@ namespace Meteric\Console;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
 use Meteric\Contracts\Clock;
+use Meteric\Contracts\RenewalGate;
 use Meteric\Meteric;
 use Meteric\Models\BillingAccount;
 use Meteric\Models\Subscription;
@@ -35,8 +36,14 @@ final class RunBillingCommand extends Command
         $failed = 0;
         $accountIds = [];
 
+        $gate = app()->bound(RenewalGate::class) ? app(RenewalGate::class) : null;
+
         Subscription::query()->dueForRenewal($at)->with('items')->cursor()->each(
-            function (Subscription $sub) use ($meteric, $at, &$rolled, &$renewed, &$failed, &$accountIds): void {
+            function (Subscription $sub) use ($meteric, $at, $gate, &$rolled, &$renewed, &$failed, &$accountIds): void {
+                if ($gate !== null && ! $gate->renewsOnTick($sub)) {
+                    return;
+                }
+
                 // Isolate each subscription: one that throws (bad data, driver
                 // hiccup) must not abort the tick and strand every later one.
                 try {
