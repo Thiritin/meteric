@@ -551,7 +551,10 @@ final class Meteric
         return app(ItemManager::class)->addAddon($item, $price, $group, $qty, $at, $downgrade);
     }
 
-    /** Remove an addon mid-cycle with a prorated credit, or none under DowngradePolicy::Discard. */
+    /**
+     * Remove an addon mid-cycle. Its unused value is refunded by credit note
+     * under DowngradePolicy::Refund, or forfeited under DowngradePolicy::Discard.
+     */
     public function removeAddon(Addon $addon, ?CarbonImmutable $at = null, ?DowngradePolicy $downgrade = null): void
     {
         app(ItemManager::class)->removeAddon($addon, $at, $downgrade);
