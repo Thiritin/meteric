@@ -27,6 +27,28 @@ Switch an item's plan. Direction is detected from the price. `$upgrade` picks th
 upgrade policy, `$downgrade` the downgrade policy. See
 [Plan changes](/usage/plan-changes).
 
+#### `cancelPendingChange(SubscriptionItem $item): SubscriptionItem`
+
+Drop a deferred plan change before it lands; the next renewal bills the current
+price.
+
+#### `unusedCharges(SubscriptionItem $item, ?CarbonImmutable $at = null): list<UnusedCharge>`
+
+Each invoiced charge of the item (period, options, addons) whose window runs
+past `$at`, with the part after it that no credit note has returned yet. It
+reads only. See
+[What is still unused](/usage/plan-changes#what-is-still-unused).
+
+#### `overridePrice(SubscriptionItem $item, int $amountMinor): SubscriptionItem`
+
+Bill one item a custom amount from its next accrual. A plan change, a deferred
+change landing and a term switch drop the override.
+
+#### `clearPriceOverride(SubscriptionItem $item): SubscriptionItem`
+
+Return to the product's own price from the next accrual. The override row stays
+for history.
+
 #### `repriceAccrual(SubscriptionItem $item): array`
 
 Restate the running period's pending charges at what the item bills today: the
@@ -149,6 +171,12 @@ credited out unless `$downgrade` is `Discard`).
 
 Remove an addon mid-cycle with a prorated credit for the unused portion. `Discard` books no credit.
 
+#### `setAddonQuantity(Addon $addon, float $qty, ?CarbonImmutable $at = null, ?DowngradePolicy $downgrade = null): Addon`
+
+Change an addon's quantity. An increase is charged now, prorated over the rest
+of the period; a decrease follows `$downgrade`. See
+[Addons and options](/usage/addons-and-options).
+
 #### `setOption(SubscriptionItem $item, string $key, string $value, string $type, ?Price $price = null, float $qty = 1, ?CarbonImmutable $at = null, ?float $min = null, ?float $max = null, ?string $label = null, ?DowngradePolicy $downgrade = null): ItemOption`
 
 Set a configurable option (slots, OS, toggle). Prorates the price delta when a
@@ -166,6 +194,16 @@ value, and display label off the `ProductOptionValue`, then calls `setOption`.
 #### `setQuantity(SubscriptionItem $item, float $qty, ?CarbonImmutable $at = null, ?DowngradePolicy $downgrade = null): SubscriptionItem`
 
 Change an item's base quantity, prorating the difference.
+
+#### `applyDiscount(SubscriptionItem $item, DiscountSpec $spec): Discount`
+
+Attach a discount to a live item. It comes off the item's renewals, one term
+per billed period, until exhausted or canceled. See
+[Discounts](/usage/discounts#a-discount-on-a-live-subscription).
+
+#### `cancelDiscount(Discount $discount): Discount`
+
+Stop a discount before its terms run out. Invoices already issued keep it.
 
 ## Usage
 
@@ -197,27 +235,56 @@ Start a read-only quote for checkout rendering. Nothing is persisted. See
 Add a one-off custom charge to an account; it accrues as `pending` and the next
 billing run bills it. For a standalone document now, use `createInvoice`.
 
-#### `invoicePending(BillingAccount $account, ?string $currency = null): ?Invoice`
+#### `invoicePending(BillingAccount $account, ?string $currency = null, bool $force = false): ?Invoice`
 
 Collect an account's pending charges in one currency and issue them via the
 bound driver. Returns the invoice, or `null` when nothing is pending. Currency
-defaults to the account's.
+defaults to the account's. A collective account returns `null` until its
+collection date; `force: true` bills it now.
 
-#### `invoiceAllPending(BillingAccount $account): array`
+#### `invoiceAllPending(BillingAccount $account, bool $force = false): array`
 
 Invoice every currency that has pending charges for the account, not just the
 account's default. A subscription or usage dimension can carry its own currency,
 so billing only the default would strand the rest as permanently pending.
 Returns the issued invoices, one per currency, as a `list<Invoice>`.
 
-#### `invoiceConsolidated(BillingAccount $payer, ?string $currency = null): ?Invoice`
+#### `invoiceConsolidated(BillingAccount $payer, ?string $currency = null, bool $force = false): ?Invoice`
 
 Bill the payer's own and all child accounts' pending charges onto a single
 invoice, itemized per account.
 
+#### `setInvoiceSchedule(BillingAccount $account, InvoiceSchedule $schedule, ?int $day = null, ?CarbonImmutable $at = null): BillingAccount`
+
+`Immediate` issues an invoice per billing event; `Collective` pools pending
+charges and issues them on collection day `$day` (1 to 31). See
+[Collective invoicing](/usage/invoicing#collective-invoicing).
+
+#### `setInvoiceSplit(BillingAccount $account, InvoiceSplit $split): BillingAccount`
+
+`Pooled` puts all pending charges on one invoice; `PerSubscription` issues one
+invoice per subscription. See
+[One invoice per subscription](/usage/invoicing#one-invoice-per-subscription).
+
+#### `invoiceCollective(BillingAccount $account, ?CarbonImmutable $at = null): list<Invoice>`
+
+Bill a collective account for the cycle that has closed. Idempotent: nothing is
+issued while the account's stamp already covers the boundary.
+
+#### `dueForCollection(?CarbonImmutable $at = null): Builder`
+
+The collective accounts whose collection date has come, for a billing run.
+
 #### `recordPayment(Invoice $invoice, Money $amount, ?string $reference = null): Payment`
 
 Record an inbound payment against an invoice and advance its state.
+
+#### `reversePayment(Payment $payment, string $reason): Payment`
+
+Record a returned payment: the invoice reopens, its charges go back to
+`invoiced`, and `PaymentReversed` fires. A payment reverses once; a second
+attempt throws `PaymentNotReversible`. See
+[Reversing a payment](/usage/invoicing#reversing-a-payment).
 
 #### `creditNote(Invoice $invoice, Money $amount, ?string $reason = null, array $meta = []): CreditNote`
 
@@ -259,6 +326,11 @@ Open an empty editable draft with no charges. Build it with `addLine` /
 Add a top-level line (no charge) to a draft. Recomputes totals. Throws on a
 non-draft.
 
+#### `addManualLine(Invoice $invoice, ManualLine $line): InvoiceLine`
+
+Add a typed line to a draft: quantity, unit price entered net or gross, and a
+line discount. See [Lines somebody typed](/usage/invoicing#lines-somebody-typed).
+
 #### `addSubLine(InvoiceLine $parent, string $title, Money $amount, ?string $description = null, LineKind $kind = LineKind::Option): InvoiceLine`
 
 Add a sub-line nested under `$parent` on a draft. Recomputes totals.
@@ -288,6 +360,15 @@ Returns the count. `meteric:run` calls this, so you rarely call it directly.
 The bound invoice driver instance.
 
 ## Tax
+
+#### `currencyForCountry(?string $country): string`
+
+The currency a buyer in this country is priced in, from the
+`meteric.country_currencies` map, or the default currency. Nothing is converted.
+
+#### `currencies(): list<string>`
+
+Every currency this installation prices in, the default first.
 
 #### `viesCheck(string $countryCode, string $vatNumber, array $trader = [], array $requester = []): ViesResult`
 

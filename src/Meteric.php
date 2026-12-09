@@ -416,7 +416,6 @@ final class Meteric
         return app(SubscriptionManager::class)->renew($sub, $at);
     }
 
-    /** Move an item's period end, keeping the start; optionally charge or credit the span at the full rate. */
     /** Bill one item a bespoke amount instead of its product's published price. */
     public function overridePrice(SubscriptionItem $item, int $amountMinor): SubscriptionItem
     {
@@ -440,6 +439,7 @@ final class Meteric
         return app(SubscriptionManager::class)->clearPriceOverride($item);
     }
 
+    /** Move an item's period end, keeping the start; optionally charge or credit the span at the full rate. */
     public function rebasePeriod(SubscriptionItem $item, CarbonImmutable $newEnd, bool $prorate = false, ?CarbonImmutable $at = null, ?DowngradePolicy $downgrade = null): SubscriptionItem
     {
         return app(SubscriptionManager::class)->rebasePeriod($item, $newEnd, $prorate, $at, $downgrade);
