@@ -56,7 +56,11 @@ return $quote->toArray(); // or $quote->toJson()
     'recurring' => [
         'interval' => 'month',
         'interval_count' => 1,
-        'total_minor' => 1000,
+        'total_minor' => 1000,    // regular net price per period
+        'tax_minor' => 190,
+        'gross_minor' => 1190,
+        'discount_minor' => 0,    // off each ongoing period while a discount lasts
+        'discount_until' => null,
         'next_charge_at' => '2026-08-01T00:00:00+00:00',
     ],
     'lines' => [/* each line: label, kind, quantity, covers, unit_rate, amount_minor, tax_minor, estimated */],
@@ -68,6 +72,15 @@ Order a €10/month plan on 25 June with `prorate_plus_full` and the due-now lin
 are a 6-day stub (€2.00, kind `prorated`) and the first full month (€10.00, kind
 `full_period`); recurring is €10/month, next charged on 1 August, because the
 full month paid now runs through July.
+
+## Postpaid lines
+
+A fixed price in `InArrears` mode bills at the end of each period, so its quote
+has nothing due now. The period price is `recurringTotal`, with its tax in
+`recurringTaxTotal()` and both together in `recurringGross()`. The tax is
+resolved per line, the same way as the due-now tax, so the gross matches the
+invoice raised at period end. `recurringGross()` is the regular price; a
+recurring discount is in `recurringDiscountTotal()`.
 
 ## Estimated lines
 

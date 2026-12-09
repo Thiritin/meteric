@@ -32,6 +32,7 @@ account pays no VAT, so gross equals net unless the row says otherwise.
 | Order trial end | Prepaid | The first paid period bills when the trial ends. | `tests/Scenarios/CheckoutScenarioTest.php` |
 | Basket | Prepaid monthly or yearly, German VAT | Base, addon, options and a one-term discount on one invoice whose total equals the quote. | `tests/Scenarios/CheckoutScenarioTest.php` |
 | Order | Postpaid | Nothing is owed at checkout except a setup fee; the period is billed at its end. | `tests/Scenarios/CheckoutScenarioTest.php` |
+| Quote postpaid | Postpaid, German VAT | Nothing is due now; the recurring gross equals the invoice at period end. | `tests/Scenarios/CheckoutScenarioTest.php` |
 | Materialize lines | Prepaid, invoiced by hand | Each order line becomes an item on a host subscription; the draft takes a Discount line and is finalized. | `tests/Scenarios/CheckoutScenarioTest.php` |
 | Confirm unpaid order | Immediate or collective schedule | Immediate issues an open invoice; collective pools the charges to the collection date. | `tests/Scenarios/CheckoutScenarioTest.php` |
 | Pay order | Collective schedule | Paying invoices at once, even on a collective account. | `tests/Scenarios/CheckoutScenarioTest.php` |

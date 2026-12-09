@@ -32,5 +32,6 @@ final readonly class PricedRow
         public ?Money $recurringDiscount = null,
         public ?CarbonImmutable $discountUntil = null,
         public bool $discountOpenEnded = false,
+        public ?Money $recurringTax = null,
     ) {}
 }

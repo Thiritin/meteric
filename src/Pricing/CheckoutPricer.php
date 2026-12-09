@@ -157,6 +157,7 @@ final class CheckoutPricer
             recurringDiscount: $discounts['recurring'],
             discountUntil: $discounts['until'],
             discountOpenEnded: $discounts['open_ended'],
+            recurringTax: $this->tax->resolve($recurring, $terms->taxContext)->amount,
         );
     }
 
@@ -256,6 +257,7 @@ final class CheckoutPricer
 
         $subtotal = array_reduce($rows, fn (Money $c, PricedRow $r) => $c->plus($r->dueNow), $zero);
         $recurring = array_reduce($rows, fn (Money $c, PricedRow $r) => $c->plus($r->recurring), $zero);
+        $recurringTax = array_reduce($rows, fn (Money $c, PricedRow $r) => $c->plus($r->recurringTax ?? $zero), $zero);
         $setup = $zero;
         $lines = [];
         foreach ($rows as $row) {
@@ -305,6 +307,7 @@ final class CheckoutPricer
             dueNowSetup: $setup,
             recurringDiscount: $recurringDiscount,
             discountUntil: $openEnded ? null : $discountUntil,
+            recurringTax: $recurringTax,
         );
 
         return new FrozenCart(

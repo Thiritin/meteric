@@ -97,6 +97,7 @@ final class QuoteBuilder
 
         $lines = [];
         $recurringTotal = $zero;
+        $recurringTax = $zero;
         $estimated = false;
         $interval = null;
         $intervalCount = null;
@@ -134,6 +135,7 @@ final class QuoteBuilder
             }
 
             $recurringTotal = $recurringTotal->plus($full);
+            $recurringTax = $recurringTax->plus($this->tax->resolve($full, $this->taxContext)->amount);
             $interval ??= $price->interval?->value;
             $intervalCount ??= $price->interval_count;
             $end = $plan->ongoing->end;
@@ -154,6 +156,7 @@ final class QuoteBuilder
             nextChargeAt: $nextChargeAt,
             lines: $lines,
             estimated: $estimated,
+            recurringTax: $recurringTax,
         );
     }
 

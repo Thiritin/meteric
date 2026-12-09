@@ -31,6 +31,7 @@ final class Quote
         public readonly ?Money $dueNowSetup = null,
         public readonly ?Money $recurringDiscount = null,
         public readonly ?CarbonImmutable $discountUntil = null,
+        public readonly ?Money $recurringTax = null,
     ) {}
 
     /** The one-time setup fees inside the due-now subtotal. */
@@ -48,6 +49,21 @@ final class Quote
         return $this->recurringDiscount ?? Money::ofMinor(0, $this->currency);
     }
 
+    /** Tax on `recurringTotal`, resolved per line like the due-now tax. */
+    public function recurringTaxTotal(): Money
+    {
+        return $this->recurringTax ?? Money::ofMinor(0, $this->currency);
+    }
+
+    /**
+     * The regular price of an ongoing period with tax. A postpaid line has
+     * nothing due now, so this is the only gross price its quote carries.
+     */
+    public function recurringGross(): Money
+    {
+        return $this->recurringTotal->plus($this->recurringTaxTotal());
+    }
+
     /** @return array<string,mixed> */
     public function toArray(): array
     {
@@ -63,6 +79,8 @@ final class Quote
                 'interval' => $this->interval,
                 'interval_count' => $this->intervalCount,
                 'total_minor' => $this->recurringTotal->getMinorAmount()->toInt(),
+                'tax_minor' => $this->recurringTaxTotal()->getMinorAmount()->toInt(),
+                'gross_minor' => $this->recurringGross()->getMinorAmount()->toInt(),
                 'discount_minor' => $this->recurringDiscountTotal()->getMinorAmount()->toInt(),
                 'discount_until' => $this->discountUntil?->toIso8601String(),
                 'next_charge_at' => $this->nextChargeAt?->toIso8601String(),

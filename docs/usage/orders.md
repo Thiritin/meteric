@@ -103,6 +103,7 @@ $quote = Meteric::createOrder($customer)
 
 $quote->dueNowTotal;     // Money, gross
 $quote->setupTotal();    // Money, the one-time setup fees inside due now
+$quote->recurringGross(); // Money, the regular period price with tax
 $quote->toArray();       // the same shape create() stores in quote_snapshot
 ```
 

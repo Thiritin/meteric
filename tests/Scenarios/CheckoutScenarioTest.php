@@ -235,6 +235,27 @@ it('bills a postpaid order at the end of its first period, not at checkout', fun
         ->and($first->lines()->first()->charge->covers->start->toDateTimeString())->toBe('2026-03-10 12:00:00');
 });
 
+it('quotes a postpaid order with nothing due now and the period price with tax', function () {
+    Story::at('2026-03-10 12:00');
+    $acme = Story::acme('DE');
+    $serverS = Story::plan('Server S', 1000, mode: BillingMode::InArrears);
+
+    $basket = fn () => Meteric::createOrder()->account($acme)->add($serverS, 1, label: 'web1');
+    $quote = $basket()->quote();
+    Meteric::confirmOrder($basket()->create());
+
+    Story::at('2026-04-10 12:00');
+    $this->artisan('meteric:run')->assertSuccessful();
+    $first = Invoice::query()->sole();
+
+    expect($quote->dueNowTotal->getMinorAmount()->toInt())->toBe(0)
+        ->and($quote->recurringTotal->getMinorAmount()->toInt())->toBe(1000)
+        ->and($quote->recurringTaxTotal()->getMinorAmount()->toInt())->toBe(190)
+        ->and($quote->recurringGross()->getMinorAmount()->toInt())->toBe(1190)
+        ->and($quote->toArray()['recurring'])->toMatchArray(['tax_minor' => 190, 'gross_minor' => 1190])
+        ->and($first->total_minor)->toBe(1190);
+});
+
 it('materializes order lines onto host subscriptions and invoices them with a hand-added discount', function () {
     Story::at('2026-03-10 12:00');
     $acme = Story::acme();
