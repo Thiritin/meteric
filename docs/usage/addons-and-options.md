@@ -155,6 +155,24 @@ with `$option->boolValue()`.
 `$min` and `$max` bound a quantity option. A `qty` below `$min` or above `$max`
 throws `InvalidArgumentException` before anything is written.
 
+### Removing an option
+
+`Meteric::removeOption($item, 'slots')` takes an option off the item. The
+prorated unused value of what it cost is settled under the downgrade policy, and
+the option row is deleted, so no later renewal bills it. Charges and invoice
+lines already written for it keep its id as their `origin_id`. Setting the key
+again later creates a new option, and a setup fee on its price is charged again.
+Removing a key the item does not have throws `InvalidArgumentException`.
+
+```php
+removeOption(
+    SubscriptionItem $item,
+    string $key,
+    ?CarbonImmutable $at = null,
+    ?DowngradePolicy $downgrade = null,
+): void
+```
+
 ### Options recur every renewal
 
 An active option re-bills on every cycle, not once. When the accruer bills a
@@ -454,7 +472,7 @@ downgrade policy. The item's `quantity` is updated either way.
 
 Every call above that can lower what an item costs takes a trailing
 `?DowngradePolicy $downgrade` argument: `addAddon` (for the group member it swaps
-out), `removeAddon`, `setAddonQuantity`, `setOption`, `chooseOption` and
+out), `removeAddon`, `setAddonQuantity`, `setOption`, `chooseOption`, `removeOption` and
 `setQuantity`. Left out, it is the `meteric.proration.downgrade` config value,
 `discard` unless set.
 

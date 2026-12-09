@@ -565,6 +565,15 @@ final class Meteric
         app(ItemManager::class)->removeAddon($addon, $at, $downgrade);
     }
 
+    /**
+     * Remove a configurable option from an item. Its unused value is refunded by
+     * credit note under DowngradePolicy::Refund, or forfeited under DowngradePolicy::Discard.
+     */
+    public function removeOption(SubscriptionItem $item, string $key, ?CarbonImmutable $at = null, ?DowngradePolicy $downgrade = null): void
+    {
+        app(ItemManager::class)->removeOption($item, $key, $at, $downgrade);
+    }
+
     /** Change a booked addon's quantity, prorating the difference. */
     public function setAddonQuantity(Addon $addon, float $qty, ?CarbonImmutable $at = null, ?DowngradePolicy $downgrade = null): Addon
     {

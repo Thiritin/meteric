@@ -71,6 +71,7 @@ use Meteric\Models\Payment;
  * @method static void removeAddon(\Meteric\Models\Addon $addon, ?\Carbon\CarbonImmutable $at = null, ?\Meteric\Enums\DowngradePolicy $downgrade = null)
  * @method static \Meteric\Models\Addon setAddonQuantity(\Meteric\Models\Addon $addon, float $qty, ?\Carbon\CarbonImmutable $at = null, ?\Meteric\Enums\DowngradePolicy $downgrade = null)
  * @method static \Meteric\Models\ItemOption setOption(\Meteric\Models\SubscriptionItem $item, string $key, string $value, string $type, ?\Meteric\Models\Price $price = null, float $qty = 1.0, ?\Carbon\CarbonImmutable $at = null, ?float $min = null, ?float $max = null, ?string $label = null, ?\Meteric\Enums\DowngradePolicy $downgrade = null)
+ * @method static void removeOption(\Meteric\Models\SubscriptionItem $item, string $key, ?\Carbon\CarbonImmutable $at = null, ?\Meteric\Enums\DowngradePolicy $downgrade = null)
  * @method static \Meteric\Models\SubscriptionItem setQuantity(\Meteric\Models\SubscriptionItem $item, float $qty, ?\Carbon\CarbonImmutable $at = null, ?\Meteric\Enums\DowngradePolicy $downgrade = null)
  * @method static \Meteric\Models\ItemOption chooseOption(\Meteric\Models\SubscriptionItem $item, \Meteric\Models\ProductOptionValue $value, float $qty = 1.0, ?\Carbon\CarbonImmutable $at = null, ?\Meteric\Enums\DowngradePolicy $downgrade = null)
  * @method static ?\Meteric\Support\Period billingCycle(\Meteric\Models\SubscriptionItem $item)

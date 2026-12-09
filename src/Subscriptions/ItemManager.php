@@ -233,6 +233,33 @@ final class ItemManager
     }
 
     /**
+     * Remove a configurable option from an item. Its prorated unused value is
+     * refunded or forfeited under $downgrade, and the row is deleted so no later
+     * renewal bills it. Charges already billed keep their origin id.
+     */
+    public function removeOption(SubscriptionItem $item, string $key, ?CarbonImmutable $at = null, ?DowngradePolicy $downgrade = null): void
+    {
+        $option = $item->options()->where('key', $key)->first();
+        if ($option === null) {
+            throw new \InvalidArgumentException("Option {$key} is not set on item {$item->id}.");
+        }
+
+        $at ??= $this->clock->now();
+        $this->catchUp($item, $at);
+        $refund = $this->policy($downgrade) === DowngradePolicy::Refund;
+
+        DB::transaction(function () use ($item, $option, $key, $at, $refund): void {
+            $was = $option->price?->amountForTerm((float) $option->quantity, $item->price);
+
+            if ($refund && $was?->isPositive()) {
+                $this->refund->issue($item, $this->prorate($item, $was, $at), ucfirst($key));
+            }
+
+            $option->delete();
+        });
+    }
+
+    /**
      * Select a catalog option value (dropdown/radio/quantity/toggle). Resolves
      * the option's key, type, bounds, and the value's Price, then sets it.
      */
