@@ -48,11 +48,13 @@ provisioning (`'1024'`) and a display `label` (`'1 GB RAM'`) side by side.
 - `currency(string $currency)`: override the currency.
 - `anchor(AnchorMode $mode, ?int $day = null)`: align the billing cycle (e.g. `FixedDay, 1`).
 - `firstPeriod(FirstPeriodPolicy $policy)`: how the first partial period is billed.
-- `trialDays(int $days)`: trial length. A trial defers the first charge and starts the subscription `Trialing`.
+- `trialDays(int $days)`: trial length. A trial defers the first period's charge and starts the subscription `Trialing`; setup fees are still due now.
 - `at(CarbonImmutable $at)`: price as of a fixed instant (deterministic).
 - `tax(TaxContext $context)`: price under an explicit tax context instead of the account's profile.
 - `expiresIn(?int $minutes)`: override the pending TTL. Null leaves the configured default.
+- `idempotencyKey(string $key)`: store a caller key on the order row.
 - `add(Price $price, float $qty = 1, ?Model $resource = null, ?string $label = null, ?string $group = null)`: open a cart line. `resource` links the line to a host model; `group` tags it for grouped display.
+- `discount(DiscountSpec $spec)`: attach a discount to the current line. It is priced into the quote and frozen with the line, so the order total is already net of it; a line discount takes its share off the line's base, addons and options, never the setup fees.
 - `addon(Price $price, ?string $group = null, float $qty = 1)`: attach an addon to the current line.
 - `bookAddon(ProductAddon $addon, float $qty = 1)`: attach a catalog addon to the current line, priced on that line's term.
 - `option(string $key, string $value, string $type, ?Price $price = null, float $qty = 1, ?float $min = null, ?float $max = null, ?string $label = null)`: attach a configurable option to the current line.
@@ -110,7 +112,8 @@ A `setup_fee_minor` on the base price, or on an option's price, is frozen with
 the order (`setup_minor` on the line and on the option) and charged once as a
 `setup` line when the order is paid. The quote lists it as its own line of kind
 `setup` and totals it under `due_now.setup_minor`. Renewals bill the recurring
-amounts only. Addon prices do not carry a setup fee through checkout.
+amounts only. An addon price's setup fee is frozen and charged once the same
+way.
 
 ## The order row
 
@@ -184,7 +187,11 @@ model leaves it alone.
 
 `payOrder()` verifies the amount against the frozen total, then materializes
 everything in one transaction: a `Subscription` with its items, addons, and
-options, and a Paid invoice built from the frozen amounts.
+options, and a Paid invoice built from the frozen amounts. The invoice is issued
+at once even for an account on a `collective` schedule, because the payment has
+to land on it. It takes every pending charge of the account in the order's
+currency, so a charge that was already pending rides along and the invoice is
+left partly paid.
 
 ```php
 use Meteric\Facades\Meteric;
@@ -282,7 +289,10 @@ Meteric::confirmOrder($order);
 ```
 
 `confirmOrder()` materializes the subscription the same way, with no payment
-recorded. It throws if the order is not pending.
+recorded. It does not require a zero total: confirming an order that owes
+something issues its invoice open, to be paid on invoice, and on an account with
+a `collective` schedule the charges stay pending for the next collective
+invoice. It throws if the order is not pending.
 
 ## Canceling and expiry
 

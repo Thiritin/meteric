@@ -225,7 +225,8 @@ final class OrderManager
                 $sub->forceFill(['current_period' => new Period($when, min($ends))])->save();
             }
 
-            $invoice = app(Meteric::class)->invoicePending($sub->account, $locked->currency);
+            // Money taken now needs its invoice now, whatever the account's schedule.
+            $invoice = app(Meteric::class)->invoicePending($sub->account, $locked->currency, force: $paying);
 
             $payment = null;
             if ($paying && $invoice !== null) {
