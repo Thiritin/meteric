@@ -8,6 +8,8 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Meteric\Enums\Aggregation;
 use Meteric\Enums\BillingMode;
 use Meteric\Enums\ChargeState;
+use Meteric\Enums\DiscountsOnSwitch;
+use Meteric\Enums\DiscountState;
 use Meteric\Enums\DowngradePolicy;
 use Meteric\Enums\InvoiceSchedule;
 use Meteric\Enums\LineKind;
@@ -16,6 +18,7 @@ use Meteric\Enums\UpgradePolicy;
 use Meteric\Exceptions\TermNotSwitchable;
 use Meteric\Facades\Meteric;
 use Meteric\Models\BillingAccount;
+use Meteric\Models\BillingPeriod;
 use Meteric\Models\Charge;
 use Meteric\Models\CreditNote;
 use Meteric\Models\Invoice;
@@ -303,11 +306,11 @@ function tsStorage(Price $price): void
  *
  * @return array{0: SubscriptionItem, 1: TermSwitchPreview}
  */
-function tsSwitch(SubscriptionItem $item, Price $to, string $at): array
+function tsSwitch(SubscriptionItem $item, Price $to, string $at, ?DiscountsOnSwitch $discounts = null): array
 {
     $at = Story::at($at);
-    $preview = Meteric::previewTermSwitch($item, $to, $at);
-    $item = Meteric::switchTerm($item, $to, $at, DowngradePolicy::Discard);
+    $preview = Meteric::previewTermSwitch($item, $to, $at, $discounts);
+    $item = Meteric::switchTerm($item, $to, $at, DowngradePolicy::Discard, $discounts);
     Meteric::invoiceAllPending($item->subscription->account);
 
     return [$item, $preview];
@@ -573,3 +576,120 @@ it('puts a postpaid term switch on the collective invoice', function () {
     tsLedger($acme, $item, 1000 + 30000, '2026-04-01', '2027-04-11');
     expect(tsPreview($preview))->toBe([[1000, 190, 1190], ['2027-04-11', 30000, 5700, 35700]]);
 });
+
+// The same postpaid story with the discounts ended at the switch: April 1 to 10 keeps its
+// share, the year bills whole. With three terms the year would otherwise spend the third.
+it('ends a running discount at a postpaid term switch', function (DiscountSpec $spec, array $march, array $april, int $net) {
+    [$acme, $month, $yearly] = tsPostpaid('2026-03-01');
+    $sub = Meteric::subscribe()->account($acme)->add($month)->create();
+    $discount = Meteric::applyDiscount($sub->items->first(), $spec);
+
+    tsRun('2026-04-01');
+    [$item, $preview] = tsSwitch($sub->fresh()->items->first(), $yearly, '2026-04-11', DiscountsOnSwitch::End);
+    tsRun('2027-04-11');
+
+    $year = [[['Server S', 'recurring', 30000]], 30000, 5700, 35700];
+    expect(tsInvoices($acme))->toBe([['2026-04-01', ...$march], ['2026-04-11', ...$april], ['2027-04-11', ...$year]])
+        ->and($discount->fresh()->state)->toBe(DiscountState::Canceled);
+    tsLedger($acme, $item, $net, '2026-03-01', '2027-04-11');
+    expect(tsPreview($preview))->toBe([array_slice($april, 1), ['2027-04-11', 30000, 5700, 35700]]);
+})->with([
+    // 20% off March 30.00 and April 1 to 10 10.00.
+    'percent, three terms' => [DiscountSpec::percent('20', 'TWENTY', terms: 3),
+        [[['Server S', 'recurring', 3000], ['Server S', 'discount', -600]], 2400, 456, 2856],
+        [[['Server S', 'prorated', 1000], ['Server S', 'discount', -200]], 800, 152, 952],
+        2400 + 800 + 30000],
+    // 5.00 off March, 10/30 of it off April 1 to 10: 1.67.
+    'fixed, three terms' => [DiscountSpec::fixed(500, 'EUR', 'FIVE', terms: 3),
+        [[['Server S', 'recurring', 3000], ['Server S', 'discount', -500]], 2500, 475, 2975],
+        [[['Server S', 'prorated', 1000], ['Server S', 'discount', -167]], 833, 158, 991],
+        2500 + 833 + 30000],
+]);
+
+// Prepaid Server S, 30.00 a month or 300.00 a year, signed up Mar 1. The discount starts
+// with April, billed Apr 1; the switch on Apr 11 forfeits the rest of April and bills
+// the year from Apr 11 without the discount, and so does its renewal.
+it('ends a running discount at a prepaid term switch', function (DiscountSpec $spec, array $april, int $net) {
+    Story::at('2026-03-01');
+    $acme = Story::acme('DE');
+    $month = Story::plan('Server S', 3000);
+    $yearly = Story::plan('Server S', 30000, 'year', product: $month->product);
+    $sub = Meteric::subscribe()->account($acme)->add($month)->create();
+    Meteric::invoicePending($acme);
+    $discount = Meteric::applyDiscount($sub->items->first(), $spec);
+
+    tsRun('2026-04-01');
+    [$item, $preview] = tsSwitch($sub->fresh()->items->first(), $yearly, '2026-04-11', DiscountsOnSwitch::End);
+    tsRun('2027-04-11');
+
+    $year = [[['Server S', 'recurring', 30000]], 30000, 5700, 35700];
+    expect(tsInvoices($acme))->toBe([
+        ['2026-03-01', [['Server S', 'recurring', 3000]], 3000, 570, 3570],
+        ['2026-04-01', ...$april],
+        ['2026-04-11', ...$year],
+        ['2027-04-11', ...$year],
+    ])->and($discount->fresh()->state)->toBe(DiscountState::Canceled);
+
+    // The rest of April was forfeited, so its charge still covers to May 1; the
+    // reservations, cut at the switch, are what run end to end.
+    $cursor = '2026-03-01';
+    foreach (BillingPeriod::query()->where('item_id', $item->id)->whereNull('dimension_id')->get()->sortBy(fn ($b) => $b->covers->start->getTimestamp()) as $reserved) {
+        expect($reserved->covers->start->toDateString())->toBe($cursor);
+        $cursor = $reserved->covers->end->toDateString();
+    }
+    expect($cursor)->toBe('2028-04-11')
+        ->and((int) Invoice::query()->where('account_id', $acme->id)->sum('subtotal_minor'))->toBe($net)
+        ->and(Charge::query()->where('account_id', $acme->id)->where('state', ChargeState::Pending->value)->count())->toBe(0)
+        ->and(CreditNote::count())->toBe(0);
+    expect(tsPreview($preview))->toBe([[30000, 5700, 35700], ['2026-04-11', 30000, 5700, 35700]]);
+})->with([
+    'percent, three terms' => [DiscountSpec::percent('20', 'TWENTY', terms: 3),
+        [[['Server S', 'recurring', 3000], ['Server S', 'discount', -600]], 2400, 456, 2856],
+        3000 + 2400 + 30000 + 30000],
+    'fixed, three terms' => [DiscountSpec::fixed(500, 'EUR', 'FIVE', terms: 3),
+        [[['Server S', 'recurring', 3000], ['Server S', 'discount', -500]], 2500, 475, 2975],
+        3000 + 2500 + 30000 + 30000],
+]);
+
+// April was billed at 24.00 after 20% off. Refunded on Apr 11, the 20 of 30 days left
+// return 16.00, the discount's share of them included; Apr 1 to 10 keeps its 2.00 off.
+it('refunds the discounted rest of the month at a prepaid term switch that ends the discount', function () {
+    Story::at('2026-03-01');
+    $acme = Story::acme();
+    $month = Story::plan('Server S', 3000);
+    $yearly = Story::plan('Server S', 30000, 'year', product: $month->product);
+    $sub = Meteric::subscribe()->account($acme)->add($month)->create();
+    Meteric::applyDiscount($sub->items->first(), DiscountSpec::percent('20', 'TWENTY', terms: 3));
+    Meteric::renew($sub->fresh(), Story::at('2026-04-01'));
+    Meteric::invoiceAllPending($acme);
+
+    $at = Story::at('2026-04-11');
+    $preview = Meteric::previewTermSwitch($sub->fresh()->items->first(), $yearly, $at, DiscountsOnSwitch::End);
+    $item = Meteric::switchTerm($sub->fresh()->items->first(), $yearly, $at, DowngradePolicy::Refund, DiscountsOnSwitch::End);
+
+    expect($preview->unused->getMinorAmount()->toInt())->toBe(1600)
+        ->and($preview->recurring->getMinorAmount()->toInt())->toBe(30000)
+        ->and((int) CreditNote::sum('amount_minor'))->toBe(1600)
+        ->and(Story::lines(Meteric::invoicePending($acme)))->toBe([['Server S', 'recurring', 30000]])
+        ->and($item->current_period->end->toDateString())->toBe('2027-04-11');
+});
+
+// A term switch deferred to the renewal ends the discounts when it lands: April keeps
+// 20% off, the year from May 1 is billed whole.
+it('ends a running discount when a deferred term switch lands', function (?DiscountsOnSwitch $discounts, array $year) {
+    Story::at('2026-04-01');
+    $acme = Story::acme();
+    $month = Story::plan('Server S', 3000);
+    $yearly = Story::plan('Server S', 30000, 'year', product: $month->product);
+    $sub = Meteric::subscribe()->account($acme)->add($month)->create();
+    Meteric::invoicePending($acme);
+    Meteric::applyDiscount($sub->items->first(), DiscountSpec::percent('20', 'TWENTY', terms: 3));
+
+    Meteric::changePlan($sub->items->first(), $yearly, upgrade: UpgradePolicy::Defer, at: Story::at('2026-04-10'), discounts: $discounts);
+    Meteric::renew($sub->fresh(), Story::at('2026-05-01'));
+
+    expect(Story::lines(Meteric::invoicePending($acme)))->toBe($year);
+})->with([
+    'ended' => [DiscountsOnSwitch::End, [['Server S', 'recurring', 30000]]],
+    'kept' => [null, [['Server S', 'recurring', 30000], ['Server S', 'discount', -6000]]],
+]);

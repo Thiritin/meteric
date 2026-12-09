@@ -70,6 +70,8 @@ An in-arrears period billed in parts is discounted once: a fixed discount takes
 only what it has not yet taken in that period, and a one-term discount keeps
 covering the whole period. A period that ends early, at a term switch or a
 cancellation `now`, gives a fixed discount only the share of the period that ran.
+A term switch made with `DiscountsOnSwitch::End` cancels the item's discounts
+once that share is billed, so the new term runs without them.
 A discount charge that spent a term records it in
 `metadata.term`, and voiding it with `voidInvoice($invoice, voidCharges: true)`
 gives the term back, since the period it discounted is written off. A refund

@@ -170,7 +170,19 @@ A switch at the very start of a period has nothing to close: `closing` is null a
 an in-arrears item bills nothing now.
 
 A discount spends one term on every period it reduces, whatever the length, so a
-switch from monthly to yearly turns the next term into a year.
+switch from monthly to yearly turns the next term into a year. To end the item's
+discounts at the switch instead, pass `DiscountsOnSwitch::End`: the closing window
+keeps its share (an in-arrears part that ran is billed with it, and a `Refund`
+returns the unused rest net of it), every discount on the item is canceled, and
+the new term is billed without them. `Keep` is the default. The same option on
+`previewTermSwitch()` shows the new term without them, and on a deferred
+`changePlan()` onto another cycle it cancels the discounts when the change lands.
+
+```php
+Meteric::switchTerm($item, $yearlyPrice, discounts: DiscountsOnSwitch::End);
+Meteric::previewTermSwitch($item, $yearlyPrice, discounts: DiscountsOnSwitch::End);
+Meteric::changePlan($item, $yearlyPrice, upgrade: UpgradePolicy::Defer, discounts: DiscountsOnSwitch::End);
+```
 
 Left out, the policy is `meteric.proration.downgrade` (`discard` unless
 configured). `Defer` throws `InvalidArgumentException`, since a term switch that

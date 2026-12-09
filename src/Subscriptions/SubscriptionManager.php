@@ -18,6 +18,7 @@ use Meteric\Contracts\TaxResolver;
 use Meteric\Enums\BillingMode;
 use Meteric\Enums\ChargeReason;
 use Meteric\Enums\ChargeState;
+use Meteric\Enums\DiscountsOnSwitch;
 use Meteric\Enums\DowngradePolicy;
 use Meteric\Enums\InvoiceState;
 use Meteric\Enums\ItemState;
@@ -36,6 +37,7 @@ use Meteric\Exceptions\TermNotSwitchable;
 use Meteric\Exceptions\WithinMinimumTerm;
 use Meteric\Models\BillingPeriod;
 use Meteric\Models\Charge;
+use Meteric\Models\Discount;
 use Meteric\Models\Invoice;
 use Meteric\Models\Price;
 use Meteric\Models\Subscription;
@@ -262,6 +264,16 @@ final class SubscriptionManager
             'pending_change' => null,
         ])->save();
         $item->load('price');
+
+        if (($change['discounts'] ?? null) === DiscountsOnSwitch::End->value) {
+            $this->endDiscounts($item);
+        }
+    }
+
+    /** Cancel every discount still running on $item. */
+    private function endDiscounts(SubscriptionItem $item): void
+    {
+        Models::query(Discount::class)->where('item_id', $item->id)->active()->get()->each->cancel();
     }
 
     /**
@@ -281,8 +293,10 @@ final class SubscriptionManager
      * postpaid. Any other policy is refused, since that is switchTerm(). A renewal that
      * is due runs first, so the change is prorated from $at inside the period
      * it happens in. An immediate change drops a deferred one still queued.
+     * $discounts End on a deferred term switch cancels the item's discounts
+     * when the change lands, so the new term opens without them.
      */
-    public function changePlan(SubscriptionItem $item, Price $newPrice, ?DowngradePolicy $downgrade = null, ?UpgradePolicy $upgrade = null, ?CarbonImmutable $at = null): SubscriptionItem
+    public function changePlan(SubscriptionItem $item, Price $newPrice, ?DowngradePolicy $downgrade = null, ?UpgradePolicy $upgrade = null, ?CarbonImmutable $at = null, ?DiscountsOnSwitch $discounts = null): SubscriptionItem
     {
         $at ??= $this->clock->now();
 
@@ -339,7 +353,7 @@ final class SubscriptionManager
         }
 
         if ($otherCycle) {
-            return $this->deferChange($item, $newPrice);
+            return $this->deferChange($item, $newPrice, $discounts);
         }
 
         if ($newFull->isGreaterThan($oldFull)) {
@@ -405,9 +419,13 @@ final class SubscriptionManager
     }
 
     /** Queue the swap for the next renewal boundary; no money moves mid-cycle. */
-    private function deferChange(SubscriptionItem $item, Price $newPrice): SubscriptionItem
+    private function deferChange(SubscriptionItem $item, Price $newPrice, ?DiscountsOnSwitch $discounts = null): SubscriptionItem
     {
-        $item->forceFill(['pending_change' => ['price_id' => $newPrice->id, 'apply_at' => $item->current_period?->end?->toIso8601String()]])->save();
+        $item->forceFill(['pending_change' => [
+            'price_id' => $newPrice->id,
+            'apply_at' => $item->current_period?->end?->toIso8601String(),
+            ...($discounts === DiscountsOnSwitch::End ? ['discounts' => $discounts->value] : []),
+        ]])->save();
 
         return $item;
     }
@@ -877,18 +895,19 @@ final class SubscriptionManager
      *
      * @throws TermNotSwitchable
      */
-    public function switchTerm(SubscriptionItem $item, Price $newPrice, ?CarbonImmutable $at = null, ?DowngradePolicy $downgrade = null): SubscriptionItem
+    public function switchTerm(SubscriptionItem $item, Price $newPrice, ?CarbonImmutable $at = null, ?DowngradePolicy $downgrade = null, ?DiscountsOnSwitch $discounts = null): SubscriptionItem
     {
+        $discounts ??= DiscountsOnSwitch::Keep;
         $at ??= $this->clock->now();
         $downgrade ??= DowngradePolicy::configured();
         if (! in_array($downgrade, [DowngradePolicy::Discard, DowngradePolicy::Refund], true)) {
             throw new \InvalidArgumentException("A term switch takes Discard or Refund, not {$downgrade->value}.");
         }
         $item = $this->catchUp($item, $at);
-        $preview = $this->previewTermSwitch($item, $newPrice, $at);
+        $preview = $this->previewTermSwitch($item, $newPrice, $at, $discounts);
         $oldName = $item->price->product->name ?? 'plan';
 
-        return DB::transaction(function () use ($item, $newPrice, $at, $preview, $oldName, $downgrade): SubscriptionItem {
+        return DB::transaction(function () use ($item, $newPrice, $at, $preview, $oldName, $downgrade, $discounts): SubscriptionItem {
             if ($preview->closing !== null) {
                 $this->usage->rollup($item, $preview->closing);
             }
@@ -903,6 +922,10 @@ final class SubscriptionManager
             // period opening inside it, and the new period would reserve
             // nothing and bill nothing.
             $this->closeReservations($item, $at);
+
+            if ($discounts === DiscountsOnSwitch::End) {
+                $this->endDiscounts($item);
+            }
 
             $item->forceFill([
                 'price_id' => $newPrice->id,
@@ -925,7 +948,7 @@ final class SubscriptionManager
     }
 
     /** What switchTerm() would write, without writing it. Same guards. */
-    public function previewTermSwitch(SubscriptionItem $item, Price $newPrice, ?CarbonImmutable $at = null): TermSwitchPreview
+    public function previewTermSwitch(SubscriptionItem $item, Price $newPrice, ?CarbonImmutable $at = null, ?DiscountsOnSwitch $discounts = null): TermSwitchPreview
     {
         $at ??= $this->clock->now();
         $period = $item->current_period;
@@ -979,7 +1002,7 @@ final class SubscriptionManager
 
         // A prepaid period renewed just now holds no invoice yet, so nothing of it is returned.
         $unused = $caughtUp ? $zero : $this->refund->amount($item, $this->unusedValue($item, $at));
-        $recurring = $this->accruer->windowLines($item, $newPrice, $newPrice->amountFor((float) $item->quantity), $opening, $opening, null, $spent);
+        $recurring = $this->accruer->windowLines($item, $newPrice, $newPrice->amountFor((float) $item->quantity), $opening, $opening, null, $spent, $discounts !== DiscountsOnSwitch::End);
         $billing = $item->billing_mode ?? $newPrice->billing_mode ?? BillingMode::InAdvance;
         $billing = $newPrice->pricing_model->isUsageBased() ? BillingMode::InAdvance : $billing;
 

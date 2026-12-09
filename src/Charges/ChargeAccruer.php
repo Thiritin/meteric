@@ -188,12 +188,13 @@ final class ChargeAccruer
      * order billWindow() writes them: the base on $full a period, the options
      * and addons, then each discount off what they came to. Writes nothing; a
      * discount that would spend a term is counted in $spent, and one whose
-     * terms $spent has used up is left out.
+     * terms $spent has used up is left out. $discounts false leaves every
+     * discount out, as for a term opening after they end.
      *
      * @param  array<string,int>  $spent
      * @return list<Money>
      */
-    public function windowLines(SubscriptionItem $item, Price $term, Money $full, Period $period, Period $window, ?\Closure $allowance, array &$spent): array
+    public function windowLines(SubscriptionItem $item, Price $term, Money $full, Period $period, Period $window, ?\Closure $allowance, array &$spent, bool $discounts = true): array
     {
         $rule = $term->recurrence();
         $whole = $window->start->equalTo($period->start) && $window->end->equalTo($period->end)
@@ -207,7 +208,7 @@ final class ChargeAccruer
             $lines[] = $amount;
         }
 
-        $remaining = array_sum(array_map(fn (Money $m): int => $m->getMinorAmount()->toInt(), $lines));
+        $remaining = $discounts ? array_sum(array_map(fn (Money $m): int => $m->getMinorAmount()->toInt(), $lines)) : 0;
         foreach ($this->discountOffs($item, $remaining, $period, true, $allowance, $spent) as ['off' => $off]) {
             if ($off > 0) {
                 $lines[] = Money::ofMinor(-$off, $full->getCurrency());

@@ -21,13 +21,14 @@ cycle. See [Subscriptions](/usage/subscriptions).
 Accrue the next cycle for every due item, rolling forward through elapsed
 periods. Idempotent. Returns the created charges.
 
-#### `changePlan(SubscriptionItem $item, Price $newPrice, ?DowngradePolicy $downgrade = null, ?UpgradePolicy $upgrade = null, ?CarbonImmutable $at = null): SubscriptionItem`
+#### `changePlan(SubscriptionItem $item, Price $newPrice, ?DowngradePolicy $downgrade = null, ?UpgradePolicy $upgrade = null, ?CarbonImmutable $at = null, ?DiscountsOnSwitch $discounts = null): SubscriptionItem`
 
 Switch an item's plan. Direction is detected from the price. `$upgrade` picks the
 upgrade policy, `$downgrade` the downgrade policy (`Defer`, `Discard` or
 `Refund`). A price on another recurrence is queued for the renewal under `Defer`
 and throws `InvalidArgumentException` under any other policy; that is
-`switchTerm()`. See [Plan changes](/usage/plan-changes).
+`switchTerm()`. `$discounts` `DiscountsOnSwitch::End` on such a queued change cancels
+the item's discounts when it lands. See [Plan changes](/usage/plan-changes).
 
 #### `cancelPendingChange(SubscriptionItem $item): SubscriptionItem`
 
@@ -59,7 +60,7 @@ the charges whose amount changed. Throws `AccrualNotRepriceable` once the period
 holds an invoiced, settled or void charge. See
 [Repricing a period that has already accrued](/usage/products-and-prices#repricing-a-period-that-has-already-accrued).
 
-#### `switchTerm(SubscriptionItem $item, Price $newPrice, ?CarbonImmutable $at = null, ?DowngradePolicy $downgrade = null): SubscriptionItem`
+#### `switchTerm(SubscriptionItem $item, Price $newPrice, ?CarbonImmutable $at = null, ?DowngradePolicy $downgrade = null, ?DiscountsOnSwitch $discounts = null): SubscriptionItem`
 
 Settle the running period and open a new one from `$at` on the new price's term.
 A renewal that is due runs first, its period's usage included. The closing
@@ -67,9 +68,11 @@ window's usage is rolled up, an in-arrears period bills the part that ran, the
 unused rest of a prepaid period is returned by credit note under `Refund` or
 forfeited under `Discard` (null reads `meteric.proration.downgrade`), and the new
 period is accrued whole, billed at its start or, in arrears, at its end. Throws
-`TermNotSwitchable`, and `InvalidArgumentException` for `Defer`. See [Term changes](/usage/plan-changes#term-changes).
+`TermNotSwitchable`, and `InvalidArgumentException` for `Defer`. `DiscountsOnSwitch::End`
+cancels the item's discounts after the closing window is settled, so the new
+period bills without them; `Keep` (null) carries their terms on. See [Term changes](/usage/plan-changes#term-changes).
 
-#### `previewTermSwitch(SubscriptionItem $item, Price $newPrice, ?CarbonImmutable $at = null): TermSwitchPreview`
+#### `previewTermSwitch(SubscriptionItem $item, Price $newPrice, ?CarbonImmutable $at = null, ?DiscountsOnSwitch $discounts = null): TermSwitchPreview`
 
 What `switchTerm()` would write, without writing it: the closing and opening
 periods, the settlement billed now (the part of an in-arrears period that ran and
