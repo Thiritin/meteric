@@ -441,8 +441,12 @@ Meteric::recordPayment($invoice, Money::of('49.98', 'EUR'), 'pi_123');
 
 This creates a `Payment` and a `PaymentAllocation` and advances the invoice state:
 `partially_paid` while the running total is below the invoice total, `paid` once it
-reaches it. A full payment settles the charges the invoice billed. Read the position
-off the invoice:
+reaches it, firing `InvoicePartiallyPaid` or `InvoicePaid`. A full payment settles
+the charges the invoice billed. A payment above what is outstanding is allocated in
+full, so `paid_minor` exceeds the total and `outstanding()` reads zero; sending the
+excess back is a [refund](#recording-a-refund) against that payment. The
+reference is unique across payments, so the database refuses a gateway event
+recorded twice under the same reference. Read the position off the invoice:
 
 ```php
 $invoice->total();        // Money
@@ -562,7 +566,8 @@ and stores its `external_id`.
 
 `Meteric::voidInvoice($invoice, bool $voidCharges = false)` cancels an invoice
 issued in error, before any money moves. It works only on an unpaid invoice and
-refuses once any payment exists; correct a paid or finalized invoice with a credit
+refuses once any payment was allocated to it, even one
+[reversed](#reversing-a-payment) since; correct such an invoice with a credit
 note instead, and the check reads the invoice row rather than the model handed in, so
 a copy taken before a payment was collected does not get past it. **The database
 refuses it too**, so a migration, a seeder or a console session that moves a settled

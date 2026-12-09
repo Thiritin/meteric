@@ -431,8 +431,8 @@ final class InvoiceManager
 
     /**
      * Void (cancel) an issued, unpaid invoice: an invoice made in error, before
-     * any money moved. Refuses if the invoice has a payment (issue a credit note
-     * to reverse a paid invoice instead). Routes through the driver, which may
+     * any money moved. Refuses if a payment was ever allocated to it, reversed
+     * or not (issue a credit note instead). Routes through the driver, which may
      * void a draft/remote record or refuse (lexoffice forbids voiding a finalized
      * document).
      *
@@ -451,9 +451,11 @@ final class InvoiceManager
         // from before a payment was collected still says nothing is paid, and
         // voiding on that reads a settled document out of the books; the seal
         // refuses it, which is a database error where this is the rule.
+        // A payment reversed in full leaves paid_minor at zero and its
+        // allocations standing, and the seal refuses those too.
         $paid = (int) Models::query(Invoice::class)->whereKey($invoice->id)->value('paid_minor');
 
-        if ($paid > 0) {
+        if ($paid > 0 || Models::query(PaymentAllocation::class)->where('invoice_id', $invoice->id)->exists()) {
             throw new \LogicException('Cannot void an invoice with payments. Issue a credit note instead.');
         }
 
