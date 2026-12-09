@@ -847,6 +847,7 @@ final class SubscriptionManager
             $item->forceFill([
                 'price_id' => $newPrice->id,
                 'product_id' => $newPrice->product_id,
+                'price_override_id' => null,
                 'pending_change' => null,
             ])->save();
             $item->refresh()->load('price');

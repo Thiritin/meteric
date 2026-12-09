@@ -176,7 +176,9 @@ Meteric::invoicePending($item->subscription->account);
 
 The window already billed keeps its guard, shortened to end at the switch, so
 the period opening inside it still bills. A deferred plan change waiting on the
-item is dropped: the switch happens now and supersedes it.
+item is dropped: the switch happens now and supersedes it. A
+[price override](/usage/products-and-prices#price-overrides-one-item-a-bespoke-amount)
+is dropped too, so the new period bills the new price.
 
 Preview it before a person confirms:
 

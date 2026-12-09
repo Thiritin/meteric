@@ -301,7 +301,8 @@ actually consulted - which is why `catalog()` exists as a query scope rather tha
 `where` clause copied around.
 
 **It resets on a plan change.** `price_id` still names the plan the item is on, and moving
-the item onto another price clears `price_override_id` beside it. An amount agreed against
+the item onto another price clears `price_override_id` beside it: `changePlan()`, a deferred
+change landing at renewal, and `switchTerm()` all clear it. An amount agreed against
 one plan does not silently follow the customer onto another.
 
 **The override row is kept, never deleted.** Clearing an override drops the reference and
