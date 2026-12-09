@@ -43,8 +43,10 @@ $subscription = Meteric::subscribe($user)
 
 `subscribe($user)` resolves or creates a billing account for the model.
 `create()` persists the subscription and its items and accrues the first cycle
-as `pending` charges. The default first-period policy is `prorate_only`, so
-the first charge covers the stub up to the anchor.
+as `pending` charges. The cycle is anchored on the signup date by default, so
+the first charge is one whole period: €10.00 for 10 March to 10 April. With a
+fixed anchor day, the default `prorate_only` policy charges the stub up to that
+day instead.
 
 ## 3. Issue the invoice
 
