@@ -1122,6 +1122,7 @@ final class InvoiceManager
             ->whereIn('account_id', $accountIds)
             ->where('currency', $currency)
             ->orderBy('created_at')
+            ->orderBy('id')
             ->lockForUpdate()
             ->get();
     }

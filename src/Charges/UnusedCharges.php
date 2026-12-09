@@ -51,6 +51,7 @@ final class UnusedCharges
             ->whereNotNull('covers')
             ->whereRaw('upper(covers) > ?', [$at])
             ->orderBy('created_at')
+            ->orderBy('id')
             ->get();
 
         if ($charges->isEmpty()) {

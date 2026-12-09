@@ -295,7 +295,8 @@ draft untouched.
 `$line->children`. A reader never adds an `orderBy` of its own, and a document
 rendered twice lists its lines the same way both times.
 
-`sort` is written by whoever writes the line: `LineComposer` numbers the
+`sort` is written by whoever writes the line: `LineComposer` takes the pending
+charges in the order they were written (`created_at`, then `id`), numbers the
 positions 100 apart and their sub-lines from the position's own number, and
 `addLine()` takes the next number after the highest. It carries no unique
 constraint, so two writers can reach the same value; `id` decides those, and
