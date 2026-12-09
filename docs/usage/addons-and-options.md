@@ -358,7 +358,8 @@ books the price the value points at directly. Use `active` for that.
 front, so checkout reads a menu instead of hardcoding keys and prices.
 
 `ProductOption` is a configurable option a product offers (`key`, `label`,
-`type`, `required`, `min_qty`, `max_qty`, `sort`). Its `values()` are
+`description`, `type`, `required`, `min_qty`, `max_qty`, `sort`). The description is
+customer-facing text shown under the label, and `null` when none is set. Its `values()` are
 `ProductOptionValue` rows (`value`, `label`, `price_id`), each pointing at a
 `Price`, so per-term, tiered, and setup pricing come for free. `Product::options()`
 lists them.
@@ -411,7 +412,7 @@ $catalog = $product->optionCatalog(qty: 8);  // price quantity options at 8
 return response()->json($catalog);
 ```
 
-Each option entry carries `key`, `label`, `type`, `required`, `min`, `max`, and
+Each option entry carries `key`, `label`, `description`, `type`, `required`, `min`, `max`, and
 `values[]`. Each value carries `value`, `label`, `amount_minor`, `amount`
 (string), `currency`, `interval`, `pricing_model`, `included_qty`, `block_size`,
 `tiers`, and `setup_fee_minor`, enough for the client to recompute the price as

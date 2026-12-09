@@ -16,6 +16,7 @@ use Meteric\Support\Models;
  *
  * @property string $key
  * @property ?string $label
+ * @property ?string $description
  * @property OptionType $type
  * @property bool $required
  * @property bool $active
@@ -77,6 +78,7 @@ class ProductOption extends MetericModel
         return [
             'key' => $this->key,
             'label' => $this->label ?? $this->key,
+            'description' => $this->description,
             'type' => $this->type->value,
             'required' => $this->required,
             'min' => $this->min_qty,

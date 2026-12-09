@@ -212,6 +212,17 @@ it('summarises a selected option for a service page', function () {
         ->and($display['currency'])->toBe('EUR');
 });
 
+it('carries an option description into its display', function () {
+    $base = optBasePrice();
+    $option = ProductOption::create([
+        'product_id' => $base->product_id, 'key' => 'ram_boost', 'label' => 'RAM Boost',
+        'description' => 'More memory for big worlds.', 'type' => OptionType::Choice->value,
+    ]);
+
+    expect($option->toDisplay()['description'])->toBe('More memory for big worlds.')
+        ->and(ProductOption::create(['product_id' => $base->product_id, 'key' => 'cpu', 'type' => OptionType::Choice->value])->toDisplay()['description'])->toBeNull();
+});
+
 it('stores a raw value and a display label on the picked option', function () {
     $acc = optAccount();
     $base = optBasePrice();
