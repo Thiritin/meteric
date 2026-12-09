@@ -51,7 +51,7 @@ provisioning (`'1024'`) and a display `label` (`'1 GB RAM'`) side by side.
 - `trialDays(int $days)`: trial length. A trial defers the first period's charge and starts the subscription `Trialing`; setup fees are still due now.
 - `at(CarbonImmutable $at)`: price as of a fixed instant (deterministic).
 - `tax(TaxContext $context)`: price under an explicit tax context instead of the account's profile.
-- `expiresIn(?int $minutes)`: override the pending TTL. Null leaves the configured default.
+- `expiresIn(?int $minutes)`: override the pending TTL. Null leaves the configured default; `0` keeps the order open with no expiry, for an order held for approval.
 - `idempotencyKey(string $key)`: store a caller key on the order row.
 - `add(Price $price, float $qty = 1, ?Model $resource = null, ?string $label = null, ?string $group = null)`: open a cart line. `resource` links the line to a host model; `group` tags it for grouped display.
 - `discount(DiscountSpec $spec)`: attach a discount to the current line. It is priced into the quote and frozen with the line, so the order total is already net of it; a line discount takes its share off the line's base, addons and options, never the setup fees.
@@ -302,7 +302,11 @@ Cancel an abandoned order:
 Meteric::cancelOrder($order);
 ```
 
-This is a no-op once the order is terminal, and fires `OrderCanceled`.
+This fires `OrderCanceled` and stamps `canceled_at`. It is a no-op once the
+order is terminal: an expired order stays expired, and a converted one, including
+a confirmed order whose invoice is still open, stays converted with its
+subscription and invoice untouched. Void the invoice and cancel the subscription
+through their own calls.
 
 Stale pending orders expire on their own. `create()` stamps `expires_at` from
 the order TTL (`config('meteric.order.ttl_minutes')`, default 1440, one

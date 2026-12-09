@@ -57,16 +57,17 @@ return $quote->toArray(); // or $quote->toJson()
         'interval' => 'month',
         'interval_count' => 1,
         'total_minor' => 1000,
-        'next_charge_at' => '2026-07-01T00:00:00+00:00',
+        'next_charge_at' => '2026-08-01T00:00:00+00:00',
     ],
     'lines' => [/* each line: label, kind, quantity, covers, unit_rate, amount_minor, tax_minor, estimated */],
     'estimated' => false,
 ]
 ```
 
-Order a €10/month plan on the 25th with `prorate_plus_full` and the due-now lines
-are a 6-day stub (€2.00) and the first full month (€10.00); recurring is €10/month
-from the 1st.
+Order a €10/month plan on 25 June with `prorate_plus_full` and the due-now lines
+are a 6-day stub (€2.00, kind `prorated`) and the first full month (€10.00, kind
+`full_period`); recurring is €10/month, next charged on 1 August, because the
+full month paid now runs through July.
 
 ## Estimated lines
 
