@@ -187,7 +187,7 @@ $preview->closing;      // Period the running period is cut to
 $preview->opening;      // Period that opens on the new term
 $preview->unused;       // Money, the credit for the unused remainder
 $preview->usage;        // Money, the closing window's rated usage
-$preview->usageLines;   // one entry per dimension: key, used, unit, amount_minor
+$preview->usageLines;   // one entry per dimension: dimension, used, unit, amount_minor
 $preview->recurring;    // Money, the new period billed whole
 $preview->total();      // recurring + usage - unused
 $preview->toArray();
