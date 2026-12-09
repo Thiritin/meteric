@@ -59,6 +59,10 @@ It takes effect from the **next** accrual. The period the item is in has already
 been charged, and a charge that is on an invoice is not moved by adding a
 discount behind it.
 
+A renewal takes the discount off everything it bills for the item, its options
+and addons included. Only renewals spend a live discount, so a `Setup` target
+reduces a setup fee through `OrderBuilder::discount()` alone.
+
 `Meteric::cancelDiscount($discount)` stops one before its terms are spent.
 Periods already billed stay as billed.
 

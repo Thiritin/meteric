@@ -1,0 +1,141 @@
+<?php
+
+declare(strict_types=1);
+
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Meteric\Enums\DiscountState;
+use Meteric\Enums\DiscountTarget;
+use Meteric\Enums\LineKind;
+use Meteric\Facades\Meteric;
+use Meteric\Models\Discount;
+use Meteric\Models\Invoice;
+use Meteric\Pricing\DiscountSpec;
+use Meteric\Tests\Scenarios\Story;
+
+uses(RefreshDatabase::class);
+
+/**
+ * Invoice lines as [label, kind, amount_minor]. Every line carries the plan's
+ * title, so extras and discounts are labelled by their description and the base
+ * by its title.
+ *
+ * @return list<array{0: ?string, 1: string, 2: int}>
+ */
+function dsScenarioLines(Invoice $invoice): array
+{
+    return $invoice->lines()->orderBy('sort')->get()
+        ->map(fn ($l) => [$l->kind === LineKind::Recurring ? $l->title : $l->description, $l->kind->value, (int) $l->amount_minor])
+        ->all();
+}
+
+dataset('ds terms', [
+    'prepaid monthly' => ['month', 1, ['2026-05-01', '2026-06-01', '2026-07-01']],
+    'prepaid yearly' => ['year', 12, ['2027-04-01', '2028-04-01', '2029-04-01']],
+]);
+
+/** Each spec takes its "off" from a 1200 period (Server S 1000 plus Extra IPv4 200), times the term factor. */
+dataset('ds specs', [
+    '20% for two periods' => [fn (int $k) => DiscountSpec::percent('20', 'SPRING', terms: 2), 240],
+    '3,00 off for two periods' => [fn (int $k) => DiscountSpec::fixed(300 * $k, 'EUR', 'SPRING', terms: 2), 300],
+]);
+
+it('takes a live discount off the next two renewals, addons included, then bills in full', function (
+    string $interval, int $k, array $renewals, Closure $spec, int $off,
+) {
+    Story::at('2026-04-01');
+    $acme = Story::acme();
+    $sub = Meteric::subscribe()->account($acme)->add(Story::plan('Server S', 1000 * $k, $interval))->create();
+    $item = $sub->items->first();
+    Meteric::addAddon($item, Story::plan('Extra IPv4', 200 * $k, $interval));
+    expect(Meteric::invoicePending($acme)->total_minor)->toBe(1200 * $k);
+
+    Story::at('2026-04-10');
+    $discount = Meteric::applyDiscount($item, $spec($k));
+    expect(Meteric::invoicePending($acme))->toBeNull();
+
+    foreach ([$renewals[0], $renewals[1]] as $date) {
+        Story::at($date);
+        Meteric::renew($sub->fresh());
+        $invoice = Meteric::invoicePending($acme);
+
+        expect(dsScenarioLines($invoice))->toEqualCanonicalizing([
+            ['Server S', 'recurring', 1000 * $k],
+            ['Extra IPv4', 'addon', 200 * $k],
+            ['SPRING', 'discount', -$off * $k],
+        ])->and($invoice->total_minor)->toBe((1200 - $off) * $k);
+    }
+
+    expect($discount->fresh()->state)->toBe(DiscountState::Exhausted)
+        ->and($discount->fresh()->terms_used)->toBe(2);
+
+    Story::at($renewals[2]);
+    Meteric::renew($sub->fresh());
+    expect(Meteric::invoicePending($acme)->total_minor)->toBe(1200 * $k);
+})->with('ds terms')->with('ds specs');
+
+it('runs a forever discount until it is canceled, taxing the reduced amount', function () {
+    Story::at('2026-04-01');
+    $acme = Story::acme('DE');
+    $sub = Meteric::subscribe()->account($acme)->add(Story::plan('Server S', 1000))->create();
+    Meteric::invoicePending($acme);
+    $discount = Meteric::applyDiscount($sub->items->first(), DiscountSpec::percent('50', 'GOODWILL'));
+
+    Story::at('2026-05-01');
+    Meteric::renew($sub->fresh());
+    $may = Meteric::invoicePending($acme);
+    expect(dsScenarioLines($may))->toEqualCanonicalizing([['Server S', 'recurring', 1000], ['GOODWILL', 'discount', -500]])
+        ->and([$may->subtotal_minor, $may->tax_minor, $may->total_minor])->toBe([500, 95, 595]);
+
+    Story::at('2026-06-01');
+    Meteric::renew($sub->fresh());
+    expect(Meteric::invoicePending($acme)->total_minor)->toBe(595);
+
+    Meteric::cancelDiscount($discount);
+    Story::at('2026-07-01');
+    Meteric::renew($sub->fresh());
+    $july = Meteric::invoicePending($acme);
+
+    expect(dsScenarioLines($july))->toBe([['Server S', 'recurring', 1000]])
+        ->and([$july->subtotal_minor, $july->tax_minor, $july->total_minor])->toBe([1000, 190, 1190])
+        ->and($may->fresh()->total_minor)->toBe(595)
+        ->and($discount->fresh()->state)->toBe(DiscountState::Canceled)
+        ->and($discount->fresh()->terms_used)->toBe(2)
+        ->and($discount->fresh()->termsLeft())->toBeNull();
+});
+
+it('spends a checkout discount on the first period and the next renewal, and waives the setup fee once', function () {
+    Story::at('2026-04-01');
+    $acme = Story::acme();
+    $plan = Story::plan('Server S', 1000, attributes: ['setup_fee_minor' => 1500]);
+
+    $order = Meteric::createOrder()->account($acme)
+        ->add($plan)
+        ->discount(DiscountSpec::percent('100', 'NOSETUP', DiscountTarget::Setup, terms: 1))
+        ->discount(DiscountSpec::percent('20', 'WELCOME20', terms: 2))
+        ->create();
+    // 1000 + 1500 setup, less the whole setup fee and 20% of the period.
+    expect($order->total()->getMinorAmount()->toInt())->toBe(800);
+
+    $order = Meteric::payOrder($order, $order->total());
+    $sub = $order->subscription ?? $order->fresh()->subscription;
+    expect($order->invoice->total_minor)->toBe(800)
+        ->and(array_map(fn ($l) => [$l[1], $l[2]], dsScenarioLines($order->invoice)))->toEqualCanonicalizing([
+            ['recurring', 1000], ['setup', 1500], ['discount', -1500], ['discount', -200],
+        ]);
+
+    Story::at('2026-05-01');
+    Meteric::renew($sub->fresh());
+    $may = Meteric::invoicePending($acme);
+    expect(dsScenarioLines($may))->toEqualCanonicalizing([['Server S', 'recurring', 1000], ['WELCOME20', 'discount', -200]])
+        ->and($may->total_minor)->toBe(800)
+        ->and(Discount::where('label', 'WELCOME20')->first()->state)->toBe(DiscountState::Exhausted);
+
+    Story::at('2026-06-01');
+    Meteric::renew($sub->fresh());
+    expect(dsScenarioLines(Meteric::invoicePending($acme)))->toBe([['Server S', 'recurring', 1000]]);
+});
+
+it('discounts the running period of a postpaid item, which has not been billed yet', function () {
+    // Server S 1000 in arrears from Apr 1, 20% for one period applied Apr 10:
+    // the May 1 invoice bills April at 800.
+})->todo('A fixed in_arrears price accrues at period start like in_advance, so postpaid timing cannot be shown.');
