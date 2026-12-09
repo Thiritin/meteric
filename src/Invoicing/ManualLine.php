@@ -78,11 +78,19 @@ final readonly class ManualLine
     {
         $price = $this->unitPrice ?? throw new \LogicException('A line carrying no money has no unit price.');
 
+        return Money::of($this->netUnitAmount($rate), $price->getCurrency(), $price->getContext(), RoundingMode::HALF_UP);
+    }
+
+    /** The net unit price before any rounding, which is what the total multiplies. */
+    private function netUnitAmount(float $rate): BigDecimal
+    {
+        $price = ($this->unitPrice ?? throw new \LogicException('A line carrying no money has no unit price.'))->getAmount();
+
         if (! $this->priceIsGross || $rate <= 0.0) {
             return $price;
         }
 
-        return $price->dividedBy(BigDecimal::of(1)->plus(BigDecimal::of((string) $rate)), RoundingMode::HALF_UP);
+        return $price->dividedBy(BigDecimal::of(1)->plus(BigDecimal::of((string) $rate)), 10, RoundingMode::HALF_UP);
     }
 
     /**
@@ -96,15 +104,13 @@ final readonly class ManualLine
      */
     public function netTotal(float $rate): Money
     {
-        $unit = $this->netUnitPrice($rate);
-
-        $total = BigDecimal::of($unit->getAmount())->multipliedBy(BigDecimal::of((string) $this->quantity));
+        $total = $this->netUnitAmount($rate)->multipliedBy(BigDecimal::of((string) $this->quantity));
 
         if ($this->discountPercent > 0.0) {
             $keep = BigDecimal::of(100)->minus(BigDecimal::of((string) $this->discountPercent))->dividedBy(100, 10, RoundingMode::HALF_UP);
             $total = $total->multipliedBy($keep);
         }
 
-        return Money::of($total, $unit->getCurrency(), roundingMode: RoundingMode::HALF_UP);
+        return Money::of($total, $this->unitPrice->getCurrency(), roundingMode: RoundingMode::HALF_UP);
     }
 }

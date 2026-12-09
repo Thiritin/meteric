@@ -200,7 +200,8 @@ Meteric::removeLine($line);   // cascades its sub-lines
 
 - `addLine(Invoice $invoice, string $title, Money $amount, ?string $description = null, ?string $group = null, LineKind $kind = LineKind::OneOff): InvoiceLine`
   adds a top-level line with no charge behind it. Tax resolves from the account's
-  context.
+  context. A negative amount with `LineKind::Discount` is a discount on the
+  document: its tax is negative too, and both lower the totals.
 - `addSubLine(InvoiceLine $parent, string $title, Money $amount, ?string $description = null, LineKind $kind = LineKind::Option): InvoiceLine`
   nests a child under an existing line. The child counts toward the totals on its
   own.
@@ -239,7 +240,9 @@ Meteric::addManualLine($draft, ManualLine::text('Everything below is covered by 
 - **`priceIsGross: true` reads the unit price as tax inclusive.** It is converted
   to net once, using the rate this invoice's own tax context resolves to, so the
   same intent typed either way produces the same document. A zero-rated document
-  divides by one and the two are identical.
+  divides by one and the two are identical. The net unit price is not rounded
+  before the multiplication either, so ten units at 9.99 gross come to 83.95 net
+  and 15.95 VAT, which is the 99.90 that was typed.
 - **`discountPercent` is per cent off that line**, applied before rounding, and
   kept on the line's `metadata` as `discount_percent` so a document can print it.
 - **`ManualLine::text()` writes a line carrying words and no money**, stored with
