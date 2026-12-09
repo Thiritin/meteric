@@ -79,16 +79,57 @@ jobs:
           DB_PASSWORD: secret
         run: vendor/bin/pest
 
-  # Single required check for branch protection: green only if quality + every
-  # matrix test job passed. Lets auto-merge gate on one stable context.
+  scenarios:
+    name: scenarios
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: secret
+          POSTGRES_DB: meteric_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: pdo, pdo_pgsql, pgsql, bcmath
+          coverage: none
+
+      - name: Install dependencies
+        run: composer update --prefer-dist --no-interaction --no-progress
+
+      - name: Run scenarios
+        env:
+          DB_CONNECTION: pgsql
+          DB_HOST: 127.0.0.1
+          DB_PORT: 5432
+          DB_DATABASE: meteric_test
+          DB_USERNAME: postgres
+          DB_PASSWORD: secret
+        run: vendor/bin/pest --testsuite=Scenarios
+
+  # Single required check for branch protection: green only if quality, every
+  # matrix test job and the scenarios job passed. Lets auto-merge gate on one stable context.
   ci-success:
     if: always()
-    needs: [quality, test]
+    needs: [quality, test, scenarios]
     runs-on: ubuntu-latest
     steps:
       - name: Verify all jobs passed
         run: |
-          if [ "${{ needs.quality.result }}" != "success" ] || [ "${{ needs.test.result }}" != "success" ]; then
+          if [ "${{ needs.quality.result }}" != "success" ] || [ "${{ needs.test.result }}" != "success" ] || [ "${{ needs.scenarios.result }}" != "success" ]; then
             echo "A required job failed."
             exit 1
           fi
