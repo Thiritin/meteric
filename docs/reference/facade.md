@@ -25,8 +25,9 @@ periods. Idempotent. Returns the created charges.
 
 Switch an item's plan. Direction is detected from the price. `$upgrade` picks the
 upgrade policy, `$downgrade` the downgrade policy (`Defer`, `Discard` or
-`Refund`). A price on another recurrence throws `InvalidArgumentException`; that
-is `switchTerm()`. See [Plan changes](/usage/plan-changes).
+`Refund`). A price on another recurrence is queued for the renewal under `Defer`
+and throws `InvalidArgumentException` under any other policy; that is
+`switchTerm()`. See [Plan changes](/usage/plan-changes).
 
 #### `cancelPendingChange(SubscriptionItem $item): SubscriptionItem`
 

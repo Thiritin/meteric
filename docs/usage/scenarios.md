@@ -70,7 +70,7 @@ account pays no VAT, so gross equals net unless the row says otherwise.
 | Upgrade or downgrade | Postpaid flat | The old price is billed at the change for the part already run, the new price for the rest at the period end. | `tests/Scenarios/UpgradeScenarioTest.php` |
 | Upgrade | Postpaid hourly, every policy | The price swaps at once; usage before the change bills at the old rate under the old plan's name. | `tests/Scenarios/UpgradeScenarioTest.php` |
 | Upgrade over a queued downgrade | Prepaid | An immediate upgrade drops the deferred downgrade, and the renewal bills the upgraded plan. | `tests/Scenarios/UpgradeScenarioTest.php` |
-| Plan change onto another cycle | Prepaid | Refused; a cycle change is a term switch. | `tests/Scenarios/UpgradeScenarioTest.php` |
+| Plan change onto another cycle | Prepaid | Refused unless deferred; a cycle change that applies now is a term switch. | `tests/Scenarios/UpgradeScenarioTest.php`, `tests/Scenarios/TermSwitchScenarioTest.php` |
 | Upgrade after a missed renewal | Prepaid | The due renewal is billed first, then the upgrade is prorated from its own date. | `tests/Scenarios/UpgradeScenarioTest.php` |
 | Downgrade | Prepaid, Defer or Discard | Nothing comes back; the renewal bills the cheaper plan. | `tests/Scenarios/DowngradeScenarioTest.php` |
 | Downgrade | Prepaid, Refund | Line-level credit notes for the unused difference against the invoice that billed the period; nothing invoiced swaps with no note. | `tests/Scenarios/DowngradeScenarioTest.php` |
@@ -78,6 +78,8 @@ account pays no VAT, so gross equals net unless the row says otherwise.
 | Downgrade | Postpaid hourly, every policy | The price swaps at once; no credit notes. | `tests/Scenarios/DowngradeScenarioTest.php` |
 | Term switch | Prepaid, monthly to yearly or yearly to monthly, Refund or Discard | The running period closes, its unused rest is returned by credit note or forfeited, and a whole period on the new term is billed. Defer is refused. | `tests/Scenarios/TermSwitchScenarioTest.php` |
 | Term switch | Postpaid, monthly to yearly | The part already run is billed now; the new term is billed at its end. | `tests/Scenarios/TermSwitchScenarioTest.php` |
+| Term change at the renewal | Prepaid and postpaid, monthly to yearly or yearly to monthly, Defer | Nothing moves inside the period. The renewal bills the period that ran on the old term and opens the next on the new one, billed whole at its start (prepaid) or its end (postpaid). | `tests/Scenarios/TermSwitchScenarioTest.php` |
+| Term change at the renewal, overtaken | Prepaid | Dropped by `cancelPendingChange()` or an immediate change, or never applied when the subscription ends at the period end. | `tests/Scenarios/TermSwitchScenarioTest.php` |
 | Term switch after earlier notes or an upgrade | Prepaid, Refund | The refund is capped at what the month's invoices still hold, an upgrade's invoice included. | `tests/Scenarios/TermSwitchScenarioTest.php` |
 | Billing-date rebase | Prepaid, extend or shorten, prorated or not, Refund or Discard | An extension is charged at the full rate and a shortening refunded or forfeited, or the dates move free; the renewal bills a full period from the new end. | `tests/Scenarios/RebaseScenarioTest.php` |
 | Billing-date rebase | Postpaid | Only the dates move; the new end bills the period as it ran. | `tests/Scenarios/RebaseScenarioTest.php` |

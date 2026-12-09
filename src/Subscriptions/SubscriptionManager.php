@@ -275,7 +275,9 @@ final class SubscriptionManager
      *            issue a credit note for the unused value (a host listener moves the money).
      *
      * In-arrears (usage/postpaid) items ignore the policies: a change is rate-forward.
-     * A price on another cycle is refused: that is switchTerm(). A renewal that
+     * A price on another cycle is taken only when the change waits: under Defer it
+     * is queued and the renewal opens the next period on the new term, prepaid or
+     * postpaid. Any other policy is refused, since that is switchTerm(). A renewal that
      * is due runs first, so the change is prorated from $at inside the period
      * it happens in. An immediate change drops a deferred one still queued.
      */
@@ -283,7 +285,9 @@ final class SubscriptionManager
     {
         $at ??= $this->clock->now();
 
-        if ($item->price->isRecurring() && $newPrice->isRecurring() && ! $item->price->recurrence()->equals($newPrice->recurrence())) {
+        $otherCycle = $item->price->isRecurring() && $newPrice->isRecurring() && ! $item->price->recurrence()->equals($newPrice->recurrence());
+
+        if ($otherCycle && ! $this->defers($item, $newPrice, $downgrade, $upgrade)) {
             throw new \InvalidArgumentException("Price {$newPrice->id} bills on another cycle than item {$item->id}; switch the term with switchTerm().");
         }
 
@@ -292,7 +296,7 @@ final class SubscriptionManager
         // Postpaid / usage items have no prepaid value to prorate, credit, or
         // refund. A change is rate-forward: swap the price, the rest of the cycle
         // bills at the new rate. Proration policies apply only to prepaid items.
-        if ($item->billingMode() === BillingMode::InArrears) {
+        if ($item->billingMode() === BillingMode::InArrears && ! $otherCycle) {
             return DB::transaction(function () use ($item, $newPrice, $at): SubscriptionItem {
                 // The old price bills what it delivered; the new one runs on from $at.
                 $this->accruer->settle($item, $at, ChargeReason::Change);
@@ -331,6 +335,10 @@ final class SubscriptionManager
                 "Item {$item->id} is committed to {$item->committed_until->toDateString()}; a cheaper plan cannot be taken before then.",
                 $item->committed_until,
             );
+        }
+
+        if ($otherCycle) {
+            return $this->deferChange($item, $newPrice);
         }
 
         if ($newFull->isGreaterThan($oldFull)) {
@@ -383,6 +391,16 @@ final class SubscriptionManager
         $item->forceFill(['pending_change' => null])->save();
 
         return $item;
+    }
+
+    /** Whether the policy the change's direction reads is Defer. */
+    private function defers(SubscriptionItem $item, Price $newPrice, ?DowngradePolicy $downgrade, ?UpgradePolicy $upgrade): bool
+    {
+        $qty = (float) $item->quantity;
+
+        return $newPrice->amountFor($qty)->isGreaterThan($item->price->amountFor($qty))
+            ? ($upgrade ?? UpgradePolicy::Prorate) === UpgradePolicy::Defer
+            : ($downgrade ?? $item->product?->downgradePolicy() ?? DowngradePolicy::Defer) === DowngradePolicy::Defer;
     }
 
     /** Queue the swap for the next renewal boundary; no money moves mid-cycle. */

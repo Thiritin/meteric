@@ -25,8 +25,11 @@ changePlan(
 Pass the policy for the direction the change goes. An upgrade reads `$upgrade`, a
 downgrade reads `$downgrade`. The other argument is ignored.
 
-The new price must bill on the item's cycle. A price on another recurrence throws
-`InvalidArgumentException` naming `switchTerm()`, which is the cycle change (see
+An immediate change must stay on the item's cycle. A price on another recurrence
+is taken only under `Defer`, prepaid or postpaid: the change is queued and the
+renewal opens the next period on the new price's term, so no money moves inside
+the running period. Under any other policy it throws `InvalidArgumentException`
+naming `switchTerm()`, which is the cycle change that applies now (see
 [Term changes](#term-changes)). A renewal that is due at `$at` runs first, so the
 change is prorated from `$at` inside the period it happens in. Every change that
 takes effect immediately drops a deferred change still queued on the item.
@@ -161,7 +164,10 @@ happen, in this order:
 
 Left out, the policy is `meteric.proration.downgrade` (`discard` unless
 configured). `Defer` throws `InvalidArgumentException`, since a term switch that
-waits is a renewal rather than a switch.
+waits is a renewal rather than a switch. To change the term at the renewal, call
+`changePlan()` with `Defer`: the queued price lands at the boundary and the next
+period runs on its term. A cancellation at the period end leaves it unapplied, and
+`cancelPendingChange()` or any immediate change drops it.
 
 ```php
 Meteric::switchTerm($item, $yearlyPrice, downgrade: DowngradePolicy::Refund);
