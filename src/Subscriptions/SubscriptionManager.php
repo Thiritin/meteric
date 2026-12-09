@@ -202,6 +202,7 @@ final class SubscriptionManager
         // `SubscriptionItem::getPriceAttribute()`.
         $item->forceFill([
             'price_id' => $change['price_id'],
+            'product_id' => Models::query(Price::class)->findOrFail($change['price_id'])->product_id,
             'price_override_id' => null,
             'pending_change' => null,
         ])->save();

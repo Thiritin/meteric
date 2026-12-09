@@ -280,16 +280,16 @@ during renewal.
 
 `changePlan()` detects the direction from the full-period amount. Pro (€12) is
 higher than Starter (€5), so this is an upgrade and Meteric charges the
-difference for the rest of the current period: a credit for the unused
-Starter, a prorated charge for Pro.
+difference for the rest of the current period as one prorated line: halfway
+through the month that is €3.50, half of the €7 difference.
 
 ```php
 $item = Meteric::changePlan($item, $pro);
 ```
 
-Both lines land as `pending` charges. The item switches to the Pro price and
-product immediately, so the next renewal bills Pro in full. The two prorated
-lines bill on the next `invoicePending()` run.
+The line lands as a `pending` charge and bills on the next `invoicePending()`
+run. The item switches to the Pro price and product immediately, so the next
+renewal bills Pro in full.
 
 ## Downgrade Pro to Starter (defer or discard)
 

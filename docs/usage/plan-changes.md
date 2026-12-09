@@ -114,8 +114,9 @@ not return money or track a credit balance.
 
 When you do not pass a downgrade policy, Meteric uses the product's policy
 (`config['downgrade']`), which itself defaults to `Defer`. The deferred change is
-applied during [renewal](/usage/subscriptions#renew); you can see it pending on
-the item:
+applied during [renewal](/usage/subscriptions#renew), which moves the item onto
+the new price and its product, so the renewal line carries the new plan's name.
+You can see it pending on the item:
 
 ```php
 $item->hasPendingChange(); // true while a deferred change is queued
