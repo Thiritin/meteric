@@ -131,7 +131,10 @@ use Carbon\CarbonImmutable;
 $charges = Meteric::renew($subscription, CarbonImmutable::now());
 ```
 
-It returns the charges it created (empty when nothing was due). An item on a free
+It returns the charges it created (empty when nothing was due). Passing a later
+instant renews early: `renew($subscription, $periodEnd)` a week before the
+boundary accrues the next cycle now, and the tick at the boundary finds nothing
+due. An item on a free
 price raises no base charge for its period, as an order does not, so a free
 subscription never produces a zero invoice; its configurable options and addons
 still bill. A

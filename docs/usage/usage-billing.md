@@ -170,9 +170,12 @@ sampling cadence and statistic live in your collector.
 
 One command runs the whole billing tick. `meteric:run`, for each subscription
 whose period has ended, rolls up the elapsed usage window into charges, renews
-(accrues the next cycle), issues an invoice per affected account, and flags any
-past-due invoices overdue. Every step is idempotent (the billing-period guard and
-the overdue guard), so schedule it on a short interval:
+(accrues the next cycle) and issues an invoice per affected account. It then
+writes the collective invoice of every account whose collection date has come
+round, enacts the scheduled cancellations that are due, flags past-due invoices
+overdue and expires stale pending orders. Every step is idempotent (the
+billing-period guard, the collection stamp and the overdue guard), so schedule
+it on a short interval:
 
 ```php
 // routes/console.php or the scheduler
