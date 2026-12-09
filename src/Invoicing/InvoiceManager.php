@@ -781,7 +781,7 @@ final class InvoiceManager
      * Finalize a Draft invoice: send its current lines via the driver, set the
      * due date (config meteric.invoice.net_days, default 14), and fire
      * InvoiceIssued. The charges are already invoiced and attached, so payment
-     * and overdue tracking apply from here. A driver failure leaves the draft
+     * and overdue tracking apply from here; a zero total is paid at once. A driver failure leaves the draft
      * untouched.
      */
     public function finalizeInvoice(Invoice $draft): Invoice
@@ -804,7 +804,7 @@ final class InvoiceManager
         }
 
         $invoice->refresh();
-        InvoiceIssued::dispatch($invoice);
+        $this->announce($invoice);
 
         return $invoice;
     }
@@ -1001,9 +1001,49 @@ final class InvoiceManager
             $invoice->forceFill(['due_at' => ($invoice->issued_at ?? now())->addDays($net)])->save();
         }
 
-        InvoiceIssued::dispatch($invoice);
+        $this->announce($invoice);
 
         return $invoice;
+    }
+
+    /**
+     * Fire InvoiceIssued for a just-issued invoice. One that owes nothing (its
+     * discounts take the total to zero) is settled first and also fires
+     * InvoicePaid, with no payment recorded, so it never sits open at 0.
+     */
+    private function announce(Invoice $invoice): void
+    {
+        $settled = $invoice->balanceMinor() <= 0 && $this->applyBalance($invoice);
+
+        InvoiceIssued::dispatch($invoice);
+
+        if ($settled) {
+            InvoicePaid::dispatch($invoice, null);
+        }
+    }
+
+    /**
+     * Settle each open invoice issued at zero, firing InvoicePaid. Invoices
+     * issued before announce() settled them stay open otherwise; a second run
+     * finds none. Returns how many it settled.
+     */
+    public function settleNothingOwed(): int
+    {
+        $count = 0;
+
+        $open = Models::query(Invoice::class)
+            ->whereIn('state', [InvoiceState::Open->value, InvoiceState::PartiallyPaid->value])
+            ->where('total_minor', '<=', 0)
+            ->get();
+
+        foreach ($open as $invoice) {
+            if ($invoice->balanceMinor() <= 0 && $this->applyBalance($invoice)) {
+                InvoicePaid::dispatch($invoice, null);
+                $count++;
+            }
+        }
+
+        return $count;
     }
 
     /**

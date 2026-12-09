@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Brick\Money\Money;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Str;
 use Meteric\Contracts\Clock;
 use Meteric\Contracts\InvoiceDriver;
@@ -11,6 +12,8 @@ use Meteric\Enums\ChargeState;
 use Meteric\Enums\CreditState;
 use Meteric\Enums\InvoiceState;
 use Meteric\Enums\LineKind;
+use Meteric\Events\InvoiceIssued;
+use Meteric\Events\InvoicePaid;
 use Meteric\Facades\Meteric;
 use Meteric\Invoicing\CreditNoteDraft;
 use Meteric\Invoicing\Drivers\DatabaseInvoiceDriver;
@@ -113,4 +116,55 @@ it('voids an open unpaid invoice', function () {
     $driver->void(new IssuedInvoice(invoiceId: $invoice->id, number: $invoice->number));
 
     expect(Invoice::findOrFail($invoice->id)->state)->toBe(InvoiceState::Void);
+});
+
+it('pays an invoice issued at zero without recording a payment', function () {
+    Event::fake([InvoiceIssued::class, InvoicePaid::class]);
+    $account = settlementAccount();
+    settlementCharge($account, 1059, 'Domain');
+    settlementCharge($account, -1059, 'Promo credit');
+
+    $invoice = Meteric::invoicePending($account);
+
+    expect($invoice->total_minor)->toBe(0)
+        ->and($invoice->state)->toBe(InvoiceState::Paid)
+        ->and($invoice->paid_at)->not->toBeNull()
+        ->and($invoice->paid_minor)->toBe(0)
+        ->and($invoice->payments()->count())->toBe(0);
+    Event::assertDispatched(InvoiceIssued::class);
+    Event::assertDispatched(InvoicePaid::class, fn (InvoicePaid $e) => $e->invoice->is($invoice) && $e->payment === null);
+});
+
+it('pays a draft finalized at zero and leaves a nonzero one open', function () {
+    $account = settlementAccount();
+    $zero = Meteric::createInvoice($account, 'EUR');
+    Meteric::addLine($zero, 'Domain', Money::ofMinor(1059, 'EUR'));
+    Meteric::addLine($zero, 'Promo credit', Money::ofMinor(-384, 'EUR'));
+    Meteric::addLine($zero, 'Promo credit', Money::ofMinor(-675, 'EUR'));
+    $owing = Meteric::createInvoice($account, 'EUR');
+    Meteric::addLine($owing, 'Domain', Money::ofMinor(1059, 'EUR'));
+
+    $zero = Meteric::finalizeInvoice($zero->refresh());
+    $owing = Meteric::finalizeInvoice($owing->refresh());
+
+    expect($zero->state)->toBe(InvoiceState::Paid)
+        ->and($zero->paid_at)->not->toBeNull()
+        ->and($owing->state)->toBe(InvoiceState::Open)
+        ->and($owing->paid_at)->toBeNull();
+});
+
+it('settles an open zero invoice on mark-overdue, once', function () {
+    $account = settlementAccount();
+    settlementCharge($account, 1059, 'Domain');
+    settlementCharge($account, -1059, 'Promo credit');
+    $invoice = Meteric::invoicePending($account);
+    $invoice->forceFill(['state' => InvoiceState::Open, 'paid_at' => null])->save();
+
+    Event::fake([InvoicePaid::class]);
+    $this->artisan('meteric:mark-overdue')->assertSuccessful();
+    $this->artisan('meteric:mark-overdue')->assertSuccessful();
+
+    expect($invoice->refresh()->state)->toBe(InvoiceState::Paid)
+        ->and($invoice->paid_at)->not->toBeNull();
+    Event::assertDispatchedTimes(InvoicePaid::class, 1);
 });

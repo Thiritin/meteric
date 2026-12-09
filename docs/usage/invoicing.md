@@ -90,6 +90,13 @@ open invoice is immutable, frozen by database triggers, so corrections go throug
 [void](#void-or-credit-note) or a [credit note](#credit-notes-and-refunds), not an
 in-place edit.
 
+An invoice issued with nothing owed, because its discounts take the total to zero,
+goes straight to `paid`: issuing and `finalizeInvoice()` set `paid_at`, settle its
+charges and fire `InvoicePaid` with a null `payment` right after `InvoiceIssued`.
+No payment row is written, since no money moved. `meteric:mark-overdue` settles any
+open zero-total invoice the same way before it marks anything overdue, which also
+catches invoices issued at zero before 0.10.6.
+
 The trigger freezes the currency, the totals, the tax amount and the tax profile of
 any invoice that has left `draft`, refuses to delete one, and refuses to move one
 that has payments against it to `void`. Two more facts about an issued document are
