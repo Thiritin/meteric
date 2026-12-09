@@ -53,6 +53,7 @@ export default defineConfig({
           { text: 'Invoicing', link: '/usage/invoicing' },
           { text: 'Tax', link: '/usage/tax' },
           { text: 'Events and hooks', link: '/usage/extending' },
+          { text: 'Scenarios', link: '/usage/scenarios' },
         ],
       },
       {

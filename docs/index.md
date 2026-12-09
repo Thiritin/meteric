@@ -57,3 +57,7 @@ double charge.
 Everything runs through the `Meteric` facade. The next pages get you installed
 and writing your first subscription. Start with [Installation](/guide/installation),
 or jump to the [Quickstart](/guide/quickstart).
+
+Every flow a hosting panel drives, across billing methods, is proven end to end
+by a test suite; [Scenarios](/usage/scenarios) maps each flow to the test that
+proves it.
