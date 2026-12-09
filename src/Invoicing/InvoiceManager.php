@@ -403,10 +403,15 @@ final class InvoiceManager
     /**
      * A cumulative guard: the net credited across all notes for an invoice can
      * never exceed the invoice's net. Without it an invoice can be credited
-     * repeatedly and refunded past what was billed.
+     * repeatedly and refunded past what was billed. A credit note answers an
+     * issued claim, so a draft and a void invoice have nothing to credit.
      */
     private function guardCreditable(Invoice $invoice, int $net): void
     {
+        if (in_array($invoice->state, [InvoiceState::Draft, InvoiceState::Void], true)) {
+            throw new \LogicException("Invoice {$invoice->id} is {$invoice->state->value} and has nothing to credit.");
+        }
+
         $alreadyCredited = (int) Models::query(CreditNote::class)
             ->where('invoice_id', $invoice->id)
             ->where('state', '!=', CreditState::Void->value)

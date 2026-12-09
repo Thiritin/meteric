@@ -511,7 +511,10 @@ takes the **net** amount to credit. The driver adds the invoice's tax rate on to
 the credit note reverses the same VAT the invoice charged, and fires a
 `CreditNoteIssued` event. A credit note mirrors the invoice's tax rate: a net 10.00
 EUR credit at 19% VAT comes to 11.90 EUR gross. `$meta` is stored on the note's
-`metadata`. The `CreditNote` model carries `amount_minor` (net), `tax_minor`
+`metadata`. A note built from a single amount has no lines. A credit note answers
+an issued claim, so crediting a draft or a void invoice raises `LogicException`,
+and the net credited across every non-void note on an invoice never exceeds its
+net (`InvalidArgumentException`). The `CreditNote` model carries `amount_minor` (net), `tax_minor`
 (mirrored), `currency`, `number`, `reason`, `metadata` and `state`, and `gross()`.
 
 ### Credit note lines
