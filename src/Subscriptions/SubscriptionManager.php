@@ -777,6 +777,9 @@ final class SubscriptionManager
         $prorate = $prorate && ($preview->kind !== LineKind::Credit || $downgrade === DowngradePolicy::Credit);
 
         return DB::transaction(function () use ($item, $preview, $prorate): SubscriptionItem {
+            // A shortened window keeps its guard only up to the new end, or the
+            // renewal from there overlaps it and is skipped.
+            $this->closeReservations($item, $preview->period->end);
             $item->forceFill(['current_period' => $preview->period])->save();
 
             if ($prorate && $preview->kind !== null && $preview->amount->isPositive()) {

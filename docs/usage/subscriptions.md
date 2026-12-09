@@ -173,6 +173,10 @@ part of the cycle the remainder starts, prorated through the configured unit.
 $item = Meteric::rebasePeriod($item, $newEnd, prorate: true);
 ```
 
+The next renewal runs from the new end and bills a full period. A shortened
+period's billing guard is cut back to the new end with it, so the period that
+opens there is not mistaken for one already billed.
+
 Preview the figure before a person confirms it:
 
 ```php
