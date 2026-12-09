@@ -52,11 +52,12 @@ helper methods you actually call.
 `meteric_billing_accounts`: who is billed. Owns subscriptions and invoices, and
 can have a parent for consolidated billing.
 
-- **Columns:** `parent_id`, `owner_type` / `owner_id` (morph), `currency`, `tax_profile` (array).
+- **Columns:** `parent_id`, `owner_type` / `owner_id` (morph), `currency`, `tax_profile` (array: `country`, `merchant_country`, `b2b`, `vat_id`, `tax_exempt`, `tax_exempt_reason`), `buyer_type` (`BuyerType`, null until the host sets it), `invoice_schedule` (`InvoiceSchedule`, default `immediate`), `invoice_day`, `collected_through`, `invoice_split` (`InvoiceSplit`, default `pooled`), `metadata`.
 - **Relationships:** `owner()` (morph), `parent()`, `children()`, `subscriptions()`, `invoices()`.
 - **Helpers:**
   - `taxContext(bool $inclusive = false): TaxContext`: from the `tax_profile`.
   - `payerScopeIds(): array`: self plus children, for consolidated billing.
+  - `defersInvoicing(): bool`, `nextCollectionAt(?CarbonImmutable $at = null)`, `isDueForCollection(?CarbonImmutable $at = null): bool`. See [Collective invoicing](/usage/invoicing#collective-invoicing).
 
 ## Subscription
 

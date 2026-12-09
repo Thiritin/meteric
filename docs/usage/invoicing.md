@@ -693,10 +693,26 @@ $invoice = Meteric::invoiceConsolidated($payer);
 ```
 
 This collects pending charges across the payer's scope (itself and its children, via
-`payerScopeIds()`) and issues one invoice, itemized per account. A driver failure
-leaves every charge `pending`. A payer on a collective schedule defers this the
+`payerScopeIds()`) and issues one invoice on the payer's account, one line per
+charge, each line's charge still naming the account it accrued on. The payer is
+the buyer, so every line is taxed under the payer's tax profile, including the
+lines that accrued on a child.
+A driver failure leaves every charge `pending`. A payer on a collective schedule defers this the
 same way (`force` overrides it), so the two compose: a reseller can bill its
 whole subtree once a month.
+
+Set the relationship by giving a child account a `parent_id`:
+
+```php
+use Meteric\Models\BillingAccount;
+
+BillingAccount::create([
+    'owner_type' => $org->getMorphClass(),
+    'owner_id' => $org->getKey(),
+    'parent_id' => $payer->id,
+    'currency' => 'EUR',
+]);
+```
 
 ## One invoice per subscription
 
@@ -737,19 +753,6 @@ one account and cannot be answered by the schedule.
 Consolidation and collective invoicing answer different questions and are not
 alternatives. Consolidation is *whose* charges go on one document; a collective
 schedule is *when* the document is written.
-
-Set the relationship by giving a child account a `parent_id`:
-
-```php
-use Meteric\Models\BillingAccount;
-
-BillingAccount::create([
-    'owner_type' => $org->getMorphClass(),
-    'owner_id' => $org->getKey(),
-    'parent_id' => $payer->id,
-    'currency' => 'EUR',
-]);
-```
 
 ## How charges and invoices relate
 
