@@ -137,14 +137,28 @@ $charges = Meteric::rollupUsage($item, $period);
    recorded before a plan change (different product) still rolls up.
 2. Aggregates each dimension's records per its `aggregation`.
 3. Reserves the window in `meteric_billing_periods`, keyed by dimension. If the
-   window was already billed for that dimension, it skips, no double billing.
+   window was already billed for that dimension, it bills only what the new
+   records add (see [Late usage](#late-usage)), never the window twice.
 4. Creates one in-arrears `Charge` per dimension for the overage (allowance
    subtracted, cap applied) and stamps the records with the charge id.
 
 It returns the charges it created. The reservation is the same GiST-guarded
 mechanism that makes [renewal](/usage/subscriptions#renew) idempotent, so a
-re-run over the same window is a no-op. After rollup, the charges are `pending`
+re-run over a window with no new records is a no-op. After rollup, the charges are `pending`
 and get billed by [invoicing](/usage/invoicing) like any other charge.
+
+### Late usage
+
+Usage recorded for a window that was already rolled up (after a renewal or a
+cancellation) is billed when you call `rollupUsage()` for that window again. The
+window is rated over all its records, so the allowance, blocks and cap stay
+right, and the amount its earlier usage charges already billed is subtracted.
+The difference becomes a new `usage` charge with `metadata.late` set, pending for
+the next invoice. When the difference is zero or less (the cap was reached, or a
+`last` reading did not change) the records join the existing charge and nothing
+is billed. Every record ends up attached to the charge that billed it, and a
+retry of the same call bills nothing. A canceled item bills its late usage the
+same way.
 
 ## Scheduling
 

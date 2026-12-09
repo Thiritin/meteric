@@ -12,6 +12,7 @@ use Illuminate\Support\Str;
 use Meteric\Enums\Aggregation;
 use Meteric\Enums\BillingMode;
 use Meteric\Enums\ChargeReason;
+use Meteric\Enums\ChargeState;
 use Meteric\Enums\LineKind;
 use Meteric\Models\BillingPeriod;
 use Meteric\Models\Charge;
@@ -70,18 +71,9 @@ final class UsageRollup
                 $used = $rated['used'];
 
                 if (! $this->reserve($item, $dimension->id, $period)) {
-                    // Window already billed for this dimension. Attach these
-                    // late-arriving records to the existing window charge so they
-                    // leave the unbilled pool instead of being re-scanned forever;
-                    // the closed window is never billed twice.
-                    $existing = Models::query(Charge::class)
-                        ->where('origin_id', $item->id)
-                        ->where('dimension_id', $dimension->id)
-                        ->where('kind', LineKind::Usage->value)
-                        ->whereRaw('covers && ?::tstzrange', [$period->toRange()])
-                        ->first();
-                    if ($existing !== null) {
-                        Models::query(UsageRecord::class)->whereIn('id', $records->pluck('id'))->update(['charge_id' => $existing->id]);
+                    $late = $this->billLate($item, $dimension, $period, $records);
+                    if ($late !== null) {
+                        $created[] = $late;
                     }
 
                     continue;
@@ -118,6 +110,74 @@ final class UsageRollup
 
             return $created;
         });
+    }
+
+    /**
+     * Usage recorded for a window that was already billed. The window is rated
+     * again over all its records so the allowance, cap and blocks hold, and the
+     * difference to what its earlier charges billed becomes a late charge on the
+     * next document. With nothing more to bill the records join the existing
+     * charge, so they leave the unbilled pool.
+     *
+     * @param  Collection<int, UsageRecord>  $late
+     */
+    private function billLate(SubscriptionItem $item, MeterDimension $dimension, Period $period, Collection $late): ?Charge
+    {
+        $earlier = Models::query(Charge::class)
+            ->where('origin_id', $item->id)
+            ->where('dimension_id', $dimension->id)
+            ->where('kind', LineKind::Usage->value)
+            ->where('state', '!=', ChargeState::Void->value)
+            ->whereRaw('covers && ?::tstzrange', [$period->toRange()])
+            ->orderBy('created_at')->orderBy('id')
+            ->get();
+
+        if ($earlier->isEmpty()) {
+            return null;
+        }
+
+        $all = Models::query(UsageRecord::class)
+            ->where('item_id', $item->id)
+            ->where('dimension_id', $dimension->id)
+            ->whereRaw('occurred_at >= ? AND occurred_at < ?', [$period->start, $period->end])
+            ->orderBy('occurred_at')
+            ->get();
+        $used = $this->aggregate($all->pluck('quantity')->all(), $dimension->aggregation);
+        $amount = $dimension->amountFor($used)->getMinorAmount()->toInt() - (int) $earlier->sum('amount_minor');
+
+        if ($amount <= 0) {
+            Models::query(UsageRecord::class)->whereIn('id', $late->pluck('id'))->update(['charge_id' => $earlier->first()->id]);
+
+            return null;
+        }
+
+        $charge = Charge::pendingForItem($item, [
+            'dimension_id' => $dimension->id,
+            'kind' => LineKind::Usage,
+            'billing_mode' => BillingMode::InArrears,
+            'description' => sprintf("%s: %s %s\n%s", ucfirst($dimension->key), $this->trim($used), $dimension->unit, $period->label()),
+            'quantity' => max(0.0, $dimension->billedUnits($used) - (float) $earlier->sum('quantity')),
+            'unit' => $dimension->unit,
+            'unit_rate' => $dimension->rate,
+            'amount_minor' => $amount,
+            'currency' => $dimension->currency,
+            'covers' => $period,
+            'metadata' => [
+                'dimension' => $dimension->key,
+                'used' => $used,
+                'unit' => $dimension->unit,
+                'overage' => $dimension->overage($used),
+                'block_size' => $dimension->block_size,
+                'late' => true,
+            ],
+            // Keyed on the late records, so a retry of the same batch collides
+            // instead of billing twice.
+            'idempotency_key' => 'usage_late_'.substr(hash('sha256', $item->id.$dimension->id.$period->toRange().$late->pluck('id')->sort()->implode(',')), 0, 29),
+        ], ChargeReason::Usage);
+
+        Models::query(UsageRecord::class)->whereIn('id', $late->pluck('id'))->update(['charge_id' => $charge->id]);
+
+        return $charge;
     }
 
     /**

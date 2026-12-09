@@ -53,6 +53,7 @@ account pays no VAT, so gross equals net unless the row says otherwise.
 | Minimum term and notice | With or without a minimum term, with notice | The offered dates start after the term and the notice; `now` is always allowed. | `tests/Scenarios/CancellationScenarioTest.php` |
 | Pause and resume | Prepaid | Nothing is billed while paused; resuming bills a fresh period. | `tests/Scenarios/CancellationScenarioTest.php` |
 | Usage | Flat, usage-rated, flat plus usage | Usage is billed in arrears for each closed cycle, after the allowance, per unit or per block, capped. | `tests/Scenarios/UsageScenarioTest.php` |
+| Late usage | Cap, allowance, canceled item | A reading for a window already billed is rated with the whole window and the difference is billed as a late charge. | `tests/Scenarios/UsageScenarioTest.php` |
 | Usage readings | Sum, max or last, repeated keys | A reading is kept once per key and combined by the dimension's aggregation. | `tests/Scenarios/UsageScenarioTest.php` |
 
 ## Plan changes

@@ -13,6 +13,7 @@ use Meteric\Models\MeterDimension;
 use Meteric\Models\Price;
 use Meteric\Models\SubscriptionItem;
 use Meteric\Models\UsageRecord;
+use Meteric\Support\Period;
 use Meteric\Tests\Scenarios\Story;
 
 uses(RefreshDatabase::class);
@@ -149,4 +150,68 @@ it('bills a cycle-to-date counter from the latest reading in the billing cycle',
     expect([$cycle->start->toDateTimeString(), $cycle->end->toDateTimeString()])->toBe(['2026-03-10 12:00:00', '2026-04-10 12:00:00'])
         ->and(Meteric::billingCycle($item->fresh())->start->toDateTimeString())->toBe('2026-04-10 12:00:00')
         ->and(usageInvoices())->toBe([[['Storage GB', 'usage', 75 * 2]]]);
+});
+
+it('bills usage that arrives after its window was rolled up as a late charge', function () {
+    $price = usageMetered();
+    usageDimension($price, ['rate' => '0.10000000', 'included_qty' => 0, 'cap_minor' => 1000]);
+    $item = usageSubscribe($price);
+    $window = $item->current_period;
+    usageRecord($item, ['2026-03-15' => 50]);
+
+    Story::at('2026-04-10 12:00');
+    Meteric::rollupUsage($item, $window);
+    $account = $item->subscription->account;
+    // 50 x 0.10 = 5.00
+    expect(Story::lines(Meteric::invoicePending($account)))->toBe([['Storage GB', 'usage', 500]]);
+
+    // Late 80 GB: 130 x 0.10 = 13.00 capped at 10.00, less the 5.00 billed = 5.00.
+    usageRecord($item, ['2026-03-20' => 80]);
+    Meteric::rollupUsage($item, $window);
+    $retry = Meteric::rollupUsage($item, $window);
+    expect($retry)->toBe([])
+        ->and(Story::lines(Meteric::invoicePending($account)))->toBe([['Storage GB', 'usage', 500]]);
+
+    // At the cap already: 10.00 less 10.00 billed leaves nothing, the record joins the charge.
+    usageRecord($item, ['2026-03-25' => 10]);
+    expect(Meteric::rollupUsage($item, $window))->toBe([])
+        ->and(Meteric::invoicePending($account))->toBeNull()
+        ->and(UsageRecord::query()->whereNull('charge_id')->count())->toBe(0);
+});
+
+it('spends the allowance once when the first reading and a late one share a window', function () {
+    $price = usageMetered();
+    usageDimension($price, ['rate' => '0.02000000', 'included_qty' => 100]);
+    $item = usageSubscribe($price);
+    $window = $item->current_period;
+    usageRecord($item, ['2026-03-15' => 60]);
+
+    Story::at('2026-04-10 12:00');
+    Meteric::rollupUsage($item, $window);
+    usageRecord($item, ['2026-03-20' => 70]);
+    Meteric::rollupUsage($item, $window);
+
+    // 60 is inside the 100 allowance and bills nothing. With the late 70, 130 - 100 = 30 x 0.02 = 0.60.
+    expect(Story::lines(Meteric::invoicePending($item->subscription->account)))->toBe([['Storage GB', 'usage', 0], ['Storage GB', 'usage', 60]])
+        ->and(UsageRecord::query()->whereNull('charge_id')->count())->toBe(0);
+});
+
+it('bills late usage of a canceled item on the next document', function () {
+    $price = usageMetered();
+    usageDimension($price, ['rate' => '0.10000000', 'included_qty' => 0]);
+    $item = usageSubscribe($price);
+    usageRecord($item, ['2026-03-15' => 50]);
+
+    Story::at('2026-04-01 12:00');
+    Meteric::cancel($item->subscription, 'now');
+    $window = new Period($item->current_period->start, CarbonImmutable::parse('2026-04-01 12:00'));
+    $account = $item->subscription->account;
+    // 50 x 0.10 = 5.00 billed at the cancellation.
+    expect(Story::lines(Meteric::invoicePending($account)))->toBe([['Storage GB', 'usage', 500]]);
+
+    // A reading of 30 GB for 03-28 arrives later: 30 x 0.10 = 3.00.
+    usageRecord($item, ['2026-03-28' => 30]);
+    Meteric::rollupUsage($item->refresh(), $window);
+
+    expect(Story::lines(Meteric::invoicePending($account)))->toBe([['Storage GB', 'usage', 300]]);
 });
