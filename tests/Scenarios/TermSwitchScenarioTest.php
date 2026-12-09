@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Meteric\Enums\BillingMode;
 use Meteric\Enums\DowngradePolicy;
 use Meteric\Enums\PricingModel;
 use Meteric\Exceptions\TermNotSwitchable;
@@ -82,4 +83,24 @@ it('refuses to defer a term switch', function () {
 
     expect(fn () => Meteric::switchTerm($sub->items->first(), Story::plan('Server S', 10000, 'year', product: $monthly->product), downgrade: DowngradePolicy::Defer))
         ->toThrow(InvalidArgumentException::class);
+});
+
+it('switches a postpaid Server S from monthly to yearly, billing the month it ran', function () {
+    Story::at('2026-04-01');
+    $acme = Story::acme();
+    $monthly = Story::plan('Server S', 1000, mode: BillingMode::InArrears);
+    $yearly = Story::plan('Server S', 10000, 'year', mode: BillingMode::InArrears, product: $monthly->product);
+    $sub = Meteric::subscribe()->account($acme)->add($monthly)->create();
+
+    Story::at('2026-04-16');
+    $item = Meteric::switchTerm($sub->items->first(), $yearly, downgrade: DowngradePolicy::Credit);
+    $switched = Meteric::invoicePending($acme);
+
+    Story::at('2027-04-16');
+    Meteric::renew($sub->fresh());
+    $year = Meteric::invoicePending($acme);
+
+    expect(array_map(fn ($l) => [$l[1], $l[2]], Story::lines($switched)))->toBe([['prorated', 1000 * 15 / 30]])
+        ->and($item->current_period->end->toDateString())->toBe('2027-04-16')
+        ->and(Story::lines($year))->toBe([['Server S', 'recurring', 10000]]);
 });

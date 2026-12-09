@@ -11,6 +11,7 @@ use Meteric\Anchoring\PeriodPlanner;
 use Meteric\Anchoring\PlannedPeriod;
 use Meteric\Contracts\TaxResolver;
 use Meteric\Enums\AnchorMode;
+use Meteric\Enums\BillingMode;
 use Meteric\Enums\DiscountTarget;
 use Meteric\Enums\FirstPeriodPolicy;
 use Meteric\Enums\LineKind;
@@ -113,6 +114,12 @@ final class CheckoutPricer
             foreach ($options as $o) {
                 $recurring = $recurring->plus(Money::ofMinor($o['amount_minor'], $terms->currency));
             }
+        }
+
+        if ($this->inArrears($price)) {
+            $addons = array_map(fn (array $a): array => ['amount_minor' => 0] + $a, $addons);
+            $options = array_map(fn (array $o): array => ['amount_minor' => 0] + $o, $options);
+            $rowDueNow = $zero;
         }
 
         $label = $row['label'] ?? $price->product->name ?? 'Item';
@@ -311,6 +318,11 @@ final class CheckoutPricer
         );
     }
 
+    private function inArrears(Price $price): bool
+    {
+        return $price->billing_mode === BillingMode::InArrears && $price->isRecurring() && ! $price->pricing_model->isUsageBased();
+    }
+
     /**
      * Frozen due-now for a base line. Mirrors SubscriptionBuilder::addItem:
      *  - usage: bills in arrears, nothing due now (estimated quote).
@@ -338,6 +350,10 @@ final class CheckoutPricer
         if ($terms->trialing()) {
             // Trial: reserve nothing now; the ongoing period drives the first renewal.
             return [$zero, LineKind::Recurring, null, $plan->ongoing, false];
+        }
+        if ($this->inArrears($price)) {
+            // Billed when the first period ends, so nothing is due now.
+            return [$zero, LineKind::Recurring, null, ($plan->charges !== [] ? $plan->charges[0]->period : $plan->ongoing), false];
         }
 
         $dueNow = $zero;

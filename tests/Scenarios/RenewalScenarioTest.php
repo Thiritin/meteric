@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Brick\Money\Money;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Event;
@@ -14,6 +15,7 @@ use Meteric\Events\SubscriptionPastDue;
 use Meteric\Events\SubscriptionRenewed;
 use Meteric\Facades\Meteric;
 use Meteric\Models\Invoice;
+use Meteric\Models\SubscriptionItem;
 use Meteric\Tests\Scenarios\Story;
 
 uses(RefreshDatabase::class);
@@ -65,7 +67,7 @@ it('bills a postpaid plan for the elapsed period at its end', function (string $
 })->with([
     'postpaid monthly' => ['month', 1000, '2026-04-10 12:00'],
     'postpaid yearly' => ['year', 1000 * 12, '2027-03-10 12:00'],
-])->todo('billing_mode in_arrears does not move a flat price: it bills at signup like in_advance');
+]);
 
 it('bills a renewal once when it is retried', function () {
     Story::at('2026-03-10 12:00');
@@ -196,3 +198,29 @@ it('flags an unpaid renewal invoice overdue and the subscription past due', func
     Event::assertDispatched(SubscriptionPastDue::class, fn ($e) => $e->subscription->is($sub) && $e->invoice->is($invoice));
     Event::assertDispatchedTimes(InvoiceOverdue::class, 1);
 });
+
+it('does not bill a postpaid period again when it was charged at its start', function (string $via) {
+    Story::at('2026-03-10 12:00');
+    $acme = Story::acme();
+    $price = Story::plan('Server S', 1000);
+    if ($via === 'order') {
+        Meteric::payOrder(Meteric::createOrder()->account($acme)->add($price, 1)->create(), Money::ofMinor(1000, 'EUR'));
+    } else {
+        Meteric::subscribe()->account($acme)->add($price)->create();
+        Meteric::invoicePending($acme);
+    }
+    // An item billed in advance before it moved to arrears: its running period is paid.
+    SubscriptionItem::query()->sole()->forceFill(['billing_mode' => BillingMode::InArrears])->save();
+
+    $totals = [];
+    foreach (['2026-04-10 12:00', '2026-05-10 12:00'] as $tick) {
+        Story::at($tick);
+        $this->artisan('meteric:run')->assertSuccessful();
+        $totals[$tick] = Invoice::query()->orderBy('id')->pluck('total_minor')->all();
+    }
+
+    expect($totals)->toBe([
+        '2026-04-10 12:00' => [1000],
+        '2026-05-10 12:00' => [1000, 1000],
+    ]);
+})->with(['subscribed' => 'subscribed', 'ordered' => 'order']);

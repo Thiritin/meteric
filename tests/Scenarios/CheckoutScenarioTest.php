@@ -201,10 +201,19 @@ it('bills a postpaid order at the end of its first period, not at checkout', fun
     $serverS = Story::plan('Server S', 1000, mode: BillingMode::InArrears);
 
     $order = Meteric::createOrder()->account($acme)->add($serverS, 1, label: 'web1')->create();
+    Meteric::confirmOrder($order);
+    $atCheckout = Meteric::invoicePending($acme);
+
+    Story::at('2026-04-10 12:00');
+    $this->artisan('meteric:run')->assertSuccessful();
+    $first = Invoice::query()->sole();
 
     expect($order->total_minor)->toBe(0)
-        ->and($order->recurring_total_minor)->toBe(1000);
-})->todo(note: 'billing_mode in_arrears is ignored for fixed prices: the pricer and the accruer bill the first period up front.');
+        ->and($order->recurring_total_minor)->toBe(1000)
+        ->and($atCheckout)->toBeNull()
+        ->and(Story::lines($first))->toBe([['Server S - web1', 'recurring', 1000]])
+        ->and($first->lines()->first()->charge->covers->start->toDateTimeString())->toBe('2026-03-10 12:00:00');
+});
 
 it('materializes order lines onto host subscriptions and invoices them with a hand-added discount', function () {
     Story::at('2026-03-10 12:00');

@@ -8,6 +8,7 @@ use Brick\Money\Money;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Meteric\Charges\ChargeAccruer;
 use Meteric\Contracts\Clock;
 use Meteric\Enums\ChargeReason;
 use Meteric\Enums\DowngradePolicy;
@@ -37,6 +38,7 @@ final class ItemManager
     public function __construct(
         private Clock $clock,
         private Prorator $prorator,
+        private ChargeAccruer $accruer,
     ) {}
 
     /**
@@ -49,6 +51,7 @@ final class ItemManager
     public function addAddon(SubscriptionItem $item, Price $price, ?string $group = null, float $qty = 1, ?CarbonImmutable $at = null, ?DowngradePolicy $downgrade = null): Addon
     {
         $at ??= $this->clock->now();
+        $this->accruer->settle($item, $at, ChargeReason::Change);
         $this->guardRelative($item, $price);
         $credits = $this->credits($downgrade);
 
@@ -116,6 +119,7 @@ final class ItemManager
     public function removeAddon(Addon $addon, ?CarbonImmutable $at = null, ?DowngradePolicy $downgrade = null): void
     {
         $at ??= $this->clock->now();
+        $this->accruer->settle($addon->item, $at, ChargeReason::Change);
         $item = $addon->item;
         $price = $addon->price;
         $full = $this->addonFull($item, $price, (float) $addon->quantity);
@@ -138,6 +142,7 @@ final class ItemManager
     public function setAddonQuantity(Addon $addon, float $qty, ?CarbonImmutable $at = null, ?DowngradePolicy $downgrade = null): Addon
     {
         $at ??= $this->clock->now();
+        $this->accruer->settle($addon->item, $at, ChargeReason::Change);
         $credits = $this->credits($downgrade);
 
         if ($addon->state !== ItemState::Active) {
@@ -174,6 +179,7 @@ final class ItemManager
     public function setOption(SubscriptionItem $item, string $key, string $value, string $type, ?Price $price = null, float $qty = 1, ?CarbonImmutable $at = null, ?float $min = null, ?float $max = null, ?string $label = null, ?DowngradePolicy $downgrade = null): ItemOption
     {
         $at ??= $this->clock->now();
+        $this->accruer->settle($item, $at, ChargeReason::Change);
         $credits = $this->credits($downgrade);
 
         if ($min !== null && $qty < $min) {
@@ -245,6 +251,7 @@ final class ItemManager
     public function setQuantity(SubscriptionItem $item, float $newQty, ?CarbonImmutable $at = null, ?DowngradePolicy $downgrade = null): SubscriptionItem
     {
         $at ??= $this->clock->now();
+        $this->accruer->settle($item, $at, ChargeReason::Change);
         $delta = $newQty - (float) $item->quantity;
         $credits = $this->credits($downgrade);
 
@@ -277,6 +284,12 @@ final class ItemManager
 
     private function prorate(SubscriptionItem $item, Money $full, CarbonImmutable $at): Money
     {
+        // In arrears a change bills nothing now: settle() charged the old setup up to
+        // $at, and the period end bills the new one from there.
+        if ($this->accruer->inArrears($item)) {
+            return $full->multipliedBy(0);
+        }
+
         $period = $item->current_period;
         if ($period === null) {
             return $full;
@@ -292,6 +305,10 @@ final class ItemManager
      */
     private function charge(SubscriptionItem $item, string $originType, string $originId, LineKind $kind, Money $amount, string $desc, bool $covers = true, ?CarbonImmutable $from = null): void
     {
+        if ($amount->isZero()) {
+            return;
+        }
+
         Charge::pendingForItem($item, [
             ...($covers && $from !== null ? ['metadata' => ['from' => $from->toIso8601String()]] : []),
             'origin_type' => $originType,

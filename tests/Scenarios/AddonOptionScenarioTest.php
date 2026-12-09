@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Event;
+use Meteric\Enums\BillingMode;
 use Meteric\Enums\DowngradePolicy;
 use Meteric\Enums\ItemState;
 use Meteric\Enums\LineKind;
@@ -204,4 +205,24 @@ it('grows and shrinks a storage option and renews it per term', function (
 it('bills an addon booked mid-period on a postpaid item once, at period end', function () {
     // Server S in arrears from Apr 1, Extra IPv4 at 200 a month booked on Apr 25:
     // the May 1 invoice bills April, 1000 plus 200 x 6/30 = 1040.
-})->todo('A fixed in_arrears price accrues at period start like in_advance, so postpaid timing cannot be shown.');
+    Story::at('2026-04-01');
+    $acme = Story::acme();
+    $sub = Meteric::subscribe()->account($acme)->add(Story::plan('Server S', 1000, mode: BillingMode::InArrears))->create();
+
+    Story::at('2026-04-25');
+    Meteric::addAddon($sub->items->first(), aoScenarioExtra('Extra IPv4', 200, 'month'));
+
+    Story::at('2026-05-01');
+    Meteric::renew($sub->fresh());
+    $may = Meteric::invoicePending($acme);
+
+    Story::at('2026-06-01');
+    Meteric::renew($sub->fresh());
+    $june = Meteric::invoicePending($acme);
+
+    $amounts = fn (Invoice $i) => array_map(fn ($l) => [$l[1], $l[2]], Story::lines($i));
+    expect($amounts($may))->toEqualCanonicalizing([['prorated', 1000 * 24 / 30], ['prorated', 1000 * 6 / 30], ['addon', 200 * 6 / 30]])
+        ->and($may->total_minor)->toBe(1040)
+        ->and(aoScenarioLines($june))->toEqualCanonicalizing([['Server S', 'recurring', 1000], ['Extra IPv4', 'addon', 200]])
+        ->and($june->total_minor)->toBe(1200);
+});

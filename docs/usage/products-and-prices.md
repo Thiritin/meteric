@@ -108,6 +108,15 @@ $price->hasSetupFee();     // bool
 arrears regardless. An item can override the price's mode; otherwise the price's
 mode wins, falling back to `in_advance`.
 
+A postpaid item owes nothing at signup or checkout. Each period is charged when
+it ends, for what it delivered, and a stub or trial shapes that period as it
+would a prepaid one. A change inside the period (a plan or term switch, an addon,
+an option, a quantity, a pause or a cancellation) bills the old setup up to that
+instant, and the period end bills the rest at the new one. A period already
+billed through its end, by a `meteric_billing_periods` window or a base charge
+covering it, settles nothing more, so an item that was charged at the start of
+its running period before it moved to arrears is not charged for it again.
+
 ### Currencies
 
 `meteric.currency` is the default currency, `meteric.currencies` the full list an

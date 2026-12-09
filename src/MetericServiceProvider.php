@@ -121,6 +121,7 @@ final class MetericServiceProvider extends ServiceProvider
         $this->app->singleton(ItemManager::class, fn ($app) => new ItemManager(
             clock: $app->make(Clock::class),
             prorator: $app->make(Prorator::class),
+            accruer: $app->make(ChargeAccruer::class),
         ));
 
         // Fresh builder per subscribe (stateful).
@@ -140,6 +141,7 @@ final class MetericServiceProvider extends ServiceProvider
         $this->app->singleton(OrderManager::class, fn ($app) => new OrderManager(
             clock: $app->make(Clock::class),
             planner: $app->make(PeriodPlanner::class),
+            accruer: $app->make(ChargeAccruer::class),
         ));
 
         // Fresh builder per order (stateful).

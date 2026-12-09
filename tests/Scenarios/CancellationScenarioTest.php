@@ -25,11 +25,14 @@ use Meteric\Tests\Scenarios\Story;
 
 uses(RefreshDatabase::class);
 
-/** Server S prepaid at 10.00 a month, or Storage GB postpaid at 0.05 per GB. */
+/** Server S at 10.00 a month, prepaid or postpaid, or Storage GB postpaid at 0.05 per GB. */
 function cancellationPlan(string $kind): Price
 {
     if ($kind === 'prepaid') {
         return Story::plan('Server S', 1000);
+    }
+    if ($kind === 'postpaid flat') {
+        return Story::plan('Server S', 1000, mode: BillingMode::InArrears);
     }
 
     $price = Story::plan('Storage GB', 0, mode: BillingMode::InArrears, attributes: ['pricing_model' => PricingModel::Metered]);
@@ -87,6 +90,7 @@ it('cancels at period end, bills up to the boundary and nothing after', function
     Event::assertDispatchedTimes(SubscriptionCanceled::class, 1);
 })->with([
     'prepaid' => ['prepaid', [[['Server S', 'recurring', 1000]]]],
+    'postpaid flat' => ['postpaid flat', [[['Server S', 'recurring', 1000]]]],
     'postpaid' => ['postpaid', [[['Storage GB', 'usage', (120 + 80) * 5]]]],
 ]);
 
@@ -107,6 +111,8 @@ it('cancels now without a refund', function (string $kind, array $invoices) {
     Event::assertDispatchedTimes(SubscriptionCanceled::class, 1);
 })->with([
     'prepaid' => ['prepaid', [[['Server S', 'recurring', 1000]]]],
+    // 358 of the 744 hours from 03-10 12:00 ran: 1000 less the 519 left.
+    'postpaid flat' => ['postpaid flat', [[['Server S', 'prorated', 1000 - 519]]]],
     'postpaid' => ['postpaid', [[['Storage GB', 'usage', 120 * 5]]]],
 ]);
 

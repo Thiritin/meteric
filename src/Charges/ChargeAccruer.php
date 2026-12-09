@@ -5,9 +5,11 @@ declare(strict_types=1);
 namespace Meteric\Charges;
 
 use Brick\Money\Money;
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Meteric\Anchoring\BillingPlan;
 use Meteric\Anchoring\PlannedPeriod;
+use Meteric\Enums\BillingMode;
 use Meteric\Enums\ChargeReason;
 use Meteric\Enums\ChargeState;
 use Meteric\Enums\DiscountTarget;
@@ -24,6 +26,7 @@ use Meteric\Models\SubscriptionItem;
 use Meteric\Proration\Prorator;
 use Meteric\Support\Models;
 use Meteric\Support\Period;
+use Meteric\Support\RecurrenceRule;
 
 /**
  * Turns a BillingPlan into pending Charge rows for a subscription item, guarded
@@ -43,6 +46,12 @@ final class ChargeAccruer
      */
     public function accrue(SubscriptionItem $item, BillingPlan $plan, ChargeReason $reason = ChargeReason::Renewal): array
     {
+        if ($this->inArrears($item)) {
+            $this->open($item, $plan);
+
+            return [];
+        }
+
         $price = $item->price;
         $full = $item->periodAmount();
 
@@ -58,37 +67,167 @@ final class ChargeAccruer
                 }
 
                 $amount = $pp->prorated ? $this->prorate($pp, $price, $full) : $full;
-
-                // A free price raises no base line, as an order does not, so a
-                // renewal of nothing writes no zero invoice. Extras still bill.
-                $period = $amount->isZero() ? [] : [Charge::pendingForItem($item, [
-                    'kind' => $pp->kind,
-                    'description' => $pp->period->label(),    // the service period, on its own line
-                    'quantity' => $item->quantity,
-                    'unit' => $price->interval?->value,   // month, year, ...
-                    'unit_minor' => $price->unit_rate === null ? $price->amount_minor : null,
-                    'unit_rate' => $price->unit_rate,
-                    'amount_minor' => $amount->getMinorAmount()->toInt(),
-                    'covers' => $pp->period,
-                    'idempotency_key' => $this->key($item, $pp),
-                ], $reason)];
-
-                // Configurable options and addons recur with the item: bill each
-                // for the same period. Gated by the base reservation above, so a
-                // re-run of an already-billed period skips these too.
-                $period = array_merge($period, $this->billExtras($item, $pp->period, $reason));
-
-                // A discount comes off what the period actually billed, so it
-                // is raised last and reads the figures above it.
-                $period = array_merge($period, $this->billDiscounts($item, $pp->period, $period, $reason));
-
-                $created = array_merge($created, $period);
+                $created = array_merge($created, $this->billWindow($item, $pp, $amount, $reason));
             }
 
             $item->forceFill(['current_period' => $plan->ongoing])->save();
 
             return $created;
         });
+    }
+
+    /** A fixed recurring price billed in arrears: each period is charged when it has been delivered. */
+    public function inArrears(SubscriptionItem $item): bool
+    {
+        return $item->billingMode() === BillingMode::InArrears
+            && $item->price->isRecurring()
+            && ! $item->price->pricing_model->isUsageBased();
+    }
+
+    /**
+     * Start an in-arrears plan without charging it: free windows are reserved so
+     * they never bill, and the item runs its first planned period, which
+     * settle() charges once it has passed.
+     */
+    public function open(SubscriptionItem $item, BillingPlan $plan): void
+    {
+        DB::transaction(function () use ($item, $plan): void {
+            foreach ($plan->charges as $pp) {
+                if ($pp->free) {
+                    $this->reserve($item, $pp->period);
+                }
+            }
+
+            $item->forceFill(['current_period' => ($plan->charges !== [] ? $plan->charges[0]->period : $plan->ongoing)])->save();
+        });
+    }
+
+    /**
+     * Charge an in-arrears item for what its running period delivered up to
+     * $until, from the end of the last window billed in it. That window is the
+     * marker: a period charged at its start before arrears timing existed, or
+     * by an order, is already billed through its end and settles nothing.
+     * Options and addons are billed with it over the same share of the period.
+     *
+     * @return list<Charge>
+     */
+    public function settle(SubscriptionItem $item, CarbonImmutable $until, ChargeReason $reason = ChargeReason::Renewal): array
+    {
+        $period = $item->current_period;
+        if ($period === null || ! $this->inArrears($item)) {
+            return [];
+        }
+
+        $from = $this->billedThrough($item, $period);
+        $to = $until->min($period->end);
+        if ($to->lessThanOrEqualTo($from)) {
+            return [];
+        }
+
+        $window = new Period($from, $to);
+
+        return DB::transaction(function () use ($item, $period, $window, $reason): array {
+            if (! $this->reserve($item, $window)) {
+                return [];
+            }
+
+            $rule = $item->price->recurrence();
+            $whole = $window->start->equalTo($period->start) && $window->end->equalTo($period->end)
+                && $rule->period($period->start)->end->equalTo($period->end);
+            $share = fn (Money $full): Money => $whole ? $full : $this->valueFrom($rule, $period, $window->start, $full)
+                ->minus($this->valueFrom($rule, $period, $window->end, $full));
+
+            $pp = new PlannedPeriod($window, $whole ? LineKind::Recurring : LineKind::Prorated, prorated: ! $whole);
+
+            return $this->billWindow($item, $pp, $share($item->periodAmount()), $reason, $share);
+        });
+    }
+
+    /** Where the item's billing in $period ends: its start when nothing in it is billed yet. */
+    private function billedThrough(SubscriptionItem $item, Period $period): CarbonImmutable
+    {
+        $reserved = Models::query(BillingPeriod::class)
+            ->where('item_id', $item->id)
+            ->whereNull('dimension_id')
+            ->whereRaw('covers && ?::tstzrange', [$period->toRange()])
+            ->selectRaw('max(upper(covers)) as through')
+            ->value('through');
+
+        $charged = Models::query(Charge::class)
+            ->where('origin_type', 'subscription_item')
+            ->where('origin_id', $item->id)
+            ->where('state', '<>', ChargeState::Void->value)
+            ->whereIn('kind', [LineKind::Recurring->value, LineKind::Prorated->value, LineKind::FullPeriod->value])
+            ->whereRaw('covers && ?::tstzrange', [$period->toRange()])
+            ->selectRaw('max(upper(covers)) as through')
+            ->value('through');
+
+        $through = $period->start;
+        foreach ([$reserved, $charged] as $end) {
+            if ($end !== null) {
+                $through = $through->max(CarbonImmutable::parse($end));
+            }
+        }
+
+        return $through;
+    }
+
+    /**
+     * What [$at, end of $period) is worth at $full a cycle. A whole cycle is
+     * prorated over itself; any other period (a stub, a rebased end) counts
+     * whole cycles back from its end and prorates the cycle $at falls in.
+     */
+    private function valueFrom(RecurrenceRule $rule, Period $period, CarbonImmutable $at, Money $full): Money
+    {
+        if ($rule->period($period->start)->end->equalTo($period->end)) {
+            return $this->prorator->for($period, $at, $full)->amount();
+        }
+
+        $value = $full->multipliedBy(0);
+        $cursor = $period->end;
+        while ($cursor->greaterThan($at) && ($start = $rule->previousStart($cursor))->greaterThanOrEqualTo($at)) {
+            $value = $value->plus($full);
+            $cursor = $start;
+        }
+
+        return $cursor->greaterThan($at)
+            ? $value->plus($this->prorator->for(new Period($rule->previousStart($cursor), $cursor), $at, $full)->amount())
+            : $value;
+    }
+
+    /**
+     * The base line of one billed window, then its options and addons, then
+     * the discounts on what it billed. $share scales an extra's full-period
+     * amount to the window; null bills extras whole.
+     *
+     * @return list<Charge>
+     */
+    private function billWindow(SubscriptionItem $item, PlannedPeriod $pp, Money $amount, ChargeReason $reason, ?\Closure $share = null): array
+    {
+        $price = $item->price;
+
+        // A free price raises no base line, as an order does not, so a
+        // renewal of nothing writes no zero invoice. Extras still bill.
+        $period = $amount->isZero() ? [] : [Charge::pendingForItem($item, [
+            'kind' => $pp->kind,
+            'description' => $pp->period->label(),    // the service period, on its own line
+            'quantity' => $item->quantity,
+            'unit' => $price->interval?->value,   // month, year, ...
+            'unit_minor' => $price->unit_rate === null ? $price->amount_minor : null,
+            'unit_rate' => $price->unit_rate,
+            'amount_minor' => $amount->getMinorAmount()->toInt(),
+            'covers' => $pp->period,
+            'idempotency_key' => $this->key($item, $pp),
+        ], $reason)];
+
+        // Configurable options and addons recur with the item: bill each
+        // for the same period. Gated by the base reservation, so a re-run
+        // of an already-billed period skips these too.
+        $period = array_merge($period, $this->billExtras($item, $pp->period, $reason, $share));
+
+        // A discount comes off what the period actually billed, so it
+        // is raised last and reads the figures above it.
+        return array_merge($period, $this->billDiscounts($item, $pp->period, $period, $reason));
     }
 
     /**
@@ -227,11 +366,12 @@ final class ChargeAccruer
      *
      * @return list<Charge>
      */
-    private function billExtras(SubscriptionItem $item, Period $period, ChargeReason $reason): array
+    private function billExtras(SubscriptionItem $item, Period $period, ChargeReason $reason, ?\Closure $share = null): array
     {
         $created = [];
 
         foreach ($this->optionAmounts($item, $item->price) as ['option' => $option, 'amount' => $amount]) {
+            $amount = $share === null ? $amount : $share($amount);
             if ($amount->isZero()) {
                 continue;
             }
@@ -256,6 +396,7 @@ final class ChargeAccruer
         }
 
         foreach ($this->addonAmounts($item, $item->periodAmount()) as ['addon' => $addon, 'amount' => $amount, 'relative' => $relative]) {
+            $amount = $share === null ? $amount : $share($amount);
             if ($amount->isZero()) {
                 continue;
             }

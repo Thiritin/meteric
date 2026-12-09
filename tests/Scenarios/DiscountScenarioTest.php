@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Meteric\Enums\BillingMode;
 use Meteric\Enums\DiscountState;
 use Meteric\Enums\DiscountTarget;
 use Meteric\Enums\LineKind;
@@ -138,4 +139,25 @@ it('spends a checkout discount on the first period and the next renewal, and wai
 it('discounts the running period of a postpaid item, which has not been billed yet', function () {
     // Server S 1000 in arrears from Apr 1, 20% for one period applied Apr 10:
     // the May 1 invoice bills April at 800.
-})->todo('A fixed in_arrears price accrues at period start like in_advance, so postpaid timing cannot be shown.');
+    Story::at('2026-04-01');
+    $acme = Story::acme();
+    $sub = Meteric::subscribe()->account($acme)->add(Story::plan('Server S', 1000, mode: BillingMode::InArrears))->create();
+    $signup = Meteric::invoicePending($acme);
+
+    Story::at('2026-04-10');
+    Meteric::applyDiscount($sub->items->first(), DiscountSpec::percent('20', 'WELCOME20', terms: 1));
+    $applied = Meteric::invoicePending($acme);
+
+    Story::at('2026-05-01');
+    Meteric::renew($sub->fresh());
+    $may = Meteric::invoicePending($acme);
+
+    Story::at('2026-06-01');
+    Meteric::renew($sub->fresh());
+
+    expect($signup)->toBeNull()
+        ->and($applied)->toBeNull()
+        ->and(dsScenarioLines($may))->toEqualCanonicalizing([['Server S', 'recurring', 1000], ['WELCOME20', 'discount', -200]])
+        ->and($may->total_minor)->toBe(800)
+        ->and(dsScenarioLines(Meteric::invoicePending($acme)))->toBe([['Server S', 'recurring', 1000]]);
+});

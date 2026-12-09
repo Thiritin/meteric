@@ -161,7 +161,8 @@ use Carbon\CarbonImmutable;
 $item = Meteric::rebasePeriod($item, CarbonImmutable::parse('2026-09-15'));
 ```
 
-Without `$prorate` the dates move and no money does. With `$prorate` the span
+Without `$prorate` the dates move and no money does. A postpaid item ignores
+`$prorate`: the moved period is billed for what it ran when it ends. With `$prorate` the span
 between the old end and the new one is charged at the item's full period rate
 as one pending line: kind `Prorated` when extended. A shortening follows
 `$downgrade`: `Credit` writes it as a negative `Credit` line, `Discard` forfeits
@@ -219,7 +220,8 @@ Meteric::cancel($subscription, 'now');
 Meteric::cancel($subscription, CarbonImmutable::parse('2026-12-01'));
 ```
 
-Cancellation does not refund; no path moves money.
+Cancellation does not refund. A [postpaid](/usage/products-and-prices#billing-mode)
+item is billed for the part of the period it ran up to the cancel.
 
 `now` cancels the items and the subscription immediately (state `Canceled`,
 fires `SubscriptionCanceled`). Usage recorded in the running period up to that

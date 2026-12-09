@@ -69,9 +69,16 @@ it('a change on an in-arrears item is rate-forward with no proration', function 
 
     Meteric::changePlan($item, $b, at: CarbonImmutable::parse('2026-06-16Z'));
 
-    // Swapped, but no credit / prorated / refund charge: postpaid has no prepaid value.
+    // Swapped with no credit or refund: postpaid has no prepaid value. The old
+    // price bills the half month it delivered, the new one the rest at period end.
+    $settled = Charge::where('subscription_id', $item->subscription_id)->get();
     expect($item->fresh()->price_id)->toBe($b->id)
-        ->and(Charge::where('subscription_id', $item->subscription_id)->count())->toBe($before);
+        ->and($before)->toBe(0)
+        ->and($settled->pluck('amount_minor')->all())->toBe([1000 * 15 / 30]);
+
+    Meteric::renew($item->subscription->fresh(), CarbonImmutable::parse('2026-07-01Z'));
+    expect(Charge::where('subscription_id', $item->subscription_id)->orderBy('created_at')->pluck('amount_minor')->all())
+        ->toBe([1000 * 15 / 30, 2000 * 15 / 30]);
 });
 
 it('upgrading the base keeps options and addons recurring next cycle', function () {

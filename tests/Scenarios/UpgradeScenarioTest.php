@@ -140,3 +140,29 @@ it('moves a postpaid hourly Server S to Server M at once, whatever the policy', 
 
 it('titles the hours run before a postpaid upgrade with Server S')
     ->todo(note: 'UsageRollup titles every usage line with the item\'s current product, so pre-change hours read Server M.');
+
+it('changes a postpaid Server S plan mid-period, billing each price for the half it ran', function (int $from, int $to) {
+    // April has 30 days; the change on Apr 16 splits it 15 and 15.
+    Story::at('2026-04-01');
+    $acme = Story::acme();
+    $sub = Meteric::subscribe()->account($acme)->add(Story::plan('Server S', $from, mode: BillingMode::InArrears))->create();
+    $signup = Meteric::invoicePending($acme);
+
+    Story::at('2026-04-16');
+    Meteric::changePlan($sub->items->first(), Story::plan('Server M', $to, mode: BillingMode::InArrears));
+
+    Story::at('2026-05-01');
+    Meteric::renew($sub->fresh());
+    $may = Meteric::invoicePending($acme);
+    Story::at('2026-06-01');
+    Meteric::renew($sub->fresh());
+    $june = Meteric::invoicePending($acme);
+
+    expect($signup)->toBeNull()
+        ->and(array_map(fn ($l) => [$l[1], $l[2]], Story::lines($may)))->toEqualCanonicalizing([['prorated', $from * 15 / 30], ['prorated', $to * 15 / 30]])
+        ->and($may->total_minor)->toBe(($from + $to) / 2)
+        ->and(Story::lines($june))->toBe([['Server M', 'recurring', $to]]);
+})->with([
+    'upgrade' => [1000, 2000],
+    'downgrade' => [2000, 1000],
+]);

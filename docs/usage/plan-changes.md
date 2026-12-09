@@ -257,6 +257,8 @@ option, an addon) whose window runs past the instant, with the part after it:
 Usage-based plans bill in arrears at the real rate. There is no prepaid value to
 prorate or forfeit, so `changePlan()` ignores the policies for any in-arrears
 item, `Defer` included: the price swaps at once and the change is rate-forward.
+A fixed in-arrears price bills the share of the period it ran at the change,
+and the new price bills the rest when the period ends.
 Usage recorded before the change stays on the old plan's dimension and bills at
 the old rate when the window rolls up; usage after bills at the new one. See
 [Usage billing](/usage/usage-billing).

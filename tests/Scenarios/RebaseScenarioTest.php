@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Meteric\Enums\BillingMode;
 use Meteric\Enums\DowngradePolicy;
 use Meteric\Enums\LineKind;
 use Meteric\Exceptions\PeriodNotRebasable;
@@ -69,3 +70,24 @@ it('refuses a rebase Server S cannot take', function (string $case) {
         ->and(fn () => Meteric::rebasePeriod($item, $end, true))->toThrow(PeriodNotRebasable::class)
         ->and($item->fresh()->current_period->end->toDateString())->toBe('2026-05-01');
 })->with(['end on the period start', 'canceled']);
+
+it('moves the end of a postpaid Server S and bills what it ran when it ends', function () {
+    Story::at('2026-04-01');
+    $acme = Story::acme();
+    $sub = Meteric::subscribe()->account($acme)->add(Story::plan('Server S', 1000, mode: BillingMode::InArrears))->create();
+
+    Story::at('2026-04-10');
+    $preview = Meteric::previewRebase($sub->items->first(), CarbonImmutable::parse('2026-05-16'));
+    Meteric::rebasePeriod($sub->items->first(), CarbonImmutable::parse('2026-05-16'), prorate: true);
+    $atRebase = Meteric::invoicePending($acme);
+
+    Story::at('2026-05-16');
+    Meteric::renew($sub->fresh());
+    $ran = Meteric::invoicePending($acme);
+
+    // One whole month back from May 16, then 15 of the 31 days from Mar 16 to Apr 16: 484.
+    expect($preview->kind)->toBeNull()
+        ->and($atRebase)->toBeNull()
+        ->and(array_map(fn ($l) => [$l[1], $l[2]], Story::lines($ran)))->toBe([['prorated', 1000 + 484]])
+        ->and($sub->fresh()->current_period->end->toDateString())->toBe('2026-06-16');
+});

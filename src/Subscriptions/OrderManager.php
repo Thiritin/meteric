@@ -9,7 +9,9 @@ use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Meteric\Anchoring\BillingPlan;
 use Meteric\Anchoring\PeriodPlanner;
+use Meteric\Charges\ChargeAccruer;
 use Meteric\Contracts\Clock;
 use Meteric\Enums\ChargeReason;
 use Meteric\Enums\DiscountState;
@@ -48,7 +50,7 @@ use Meteric\Support\Period;
  */
 final class OrderManager
 {
-    public function __construct(private Clock $clock, private PeriodPlanner $planner) {}
+    public function __construct(private Clock $clock, private PeriodPlanner $planner, private ChargeAccruer $accruer) {}
 
     /**
      * Pay an order in full (gross total) and convert it. Paying an order that has
@@ -318,6 +320,11 @@ final class OrderManager
         $item->setRelation('subscription', $sub);
         $item->setRelation('price', $price);
 
+        // In arrears the order owes nothing for the period: it bills when it ends.
+        if ($this->accruer->inArrears($item)) {
+            $this->accruer->open($item, $this->itemPlan($price, $order, $signup));
+        }
+
         $kind = LineKind::from($content['kind']);
         $this->charge($item, 'subscription_item', $item->id, $kind, (int) $content['amount_minor'],
             $item->lineTitle(), $covers, (float) $content['quantity']);
@@ -432,9 +439,12 @@ final class OrderManager
             return new Period($signup, $signup->addSecond());
         }
 
-        return $this->planner
-            ->plan($signup, $price->recurrence(), $order->anchor_mode, $order->anchor_day, $order->first_period)
-            ->ongoing;
+        return $this->itemPlan($price, $order, $signup)->ongoing;
+    }
+
+    private function itemPlan(Price $price, Order $order, CarbonImmutable $signup): BillingPlan
+    {
+        return $this->planner->plan($signup, $price->recurrence(), $order->anchor_mode, $order->anchor_day, $order->first_period);
     }
 
     /** Create a pending Charge using a frozen minor amount (zero amounts are skipped). */

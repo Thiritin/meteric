@@ -93,6 +93,11 @@ final class SubscriptionManager
     /** Suspend billing: state → paused. While paused, renew() skips this subscription. */
     public function pause(Subscription $sub): Subscription
     {
+        $now = $this->clock->now();
+        foreach ($sub->items()->where('state', ItemState::Active->value)->get() as $item) {
+            $this->accruer->settle($item, $now);
+        }
+
         $sub->forceFill(['state' => SubscriptionState::Paused])->save();
         SubscriptionPaused::dispatch($sub);
 
@@ -174,6 +179,11 @@ final class SubscriptionManager
 
         // Roll forward through any elapsed periods.
         while ($item->current_period->end <= $at) {
+            // In arrears the period that just ran is billed now, up to a cancel inside it.
+            $created = array_merge($created, $this->accruer->settle(
+                $item, $cancelAt === null ? $item->current_period->end : $cancelAt->min($item->current_period->end),
+            ));
+
             // A scheduled cancellation stops billing at its boundary: do not
             // accrue a period that starts on or after cancel_at.
             if ($cancelAt !== null && $item->current_period->end >= $cancelAt) {
@@ -231,16 +241,29 @@ final class SubscriptionManager
         // refund. A change is rate-forward: swap the price, the rest of the cycle
         // bills at the new rate. Proration policies apply only to prepaid items.
         if ($item->billingMode() === BillingMode::InArrears) {
-            // The override belongs to the price it was set against, so moving
-            // to another price drops it rather than carrying a bespoke amount
-            // onto a plan nobody agreed it for.
-            $item->forceFill([
-                'price_id' => $newPrice->id,
-                'product_id' => $newPrice->product_id,
-                'price_override_id' => null,
-            ])->save();
+            return DB::transaction(function () use ($item, $newPrice, $at): SubscriptionItem {
+                // The old price bills what it delivered; the new one runs on from $at.
+                $this->accruer->settle($item, $at, ChargeReason::Change);
 
-            return $item->refresh();
+                // The override belongs to the price it was set against, so moving
+                // to another price drops it rather than carrying a bespoke amount
+                // onto a plan nobody agreed it for.
+                $item->forceFill([
+                    'price_id' => $newPrice->id,
+                    'product_id' => $newPrice->product_id,
+                    'price_override_id' => null,
+                ])->save();
+                $item->refresh();
+
+                // Onto a prepaid price, the rest of the period is due now.
+                $period = $item->current_period;
+                if ($item->billingMode() === BillingMode::InAdvance && $period !== null && $at->lessThan($period->end)) {
+                    $rest = new Period($at->max($period->start), $period->end);
+                    $this->accruer->accrue($item, new BillingPlan([new PlannedPeriod($rest, LineKind::Prorated, prorated: true)], $period), ChargeReason::Change);
+                }
+
+                return $item->refresh();
+            });
         }
 
         $qty = (float) $item->quantity;
@@ -460,6 +483,7 @@ final class SubscriptionManager
                     if ($period !== null && $period->start->lessThan($when)) {
                         $this->usage->rollup($item, new Period($period->start, $when->min($period->end)));
                     }
+                    $this->accruer->settle($item, $when);
                 }
                 $sub->items()->update(['state' => ItemState::Canceled->value, 'ends_at' => $when]);
                 $sub->forceFill(['state' => SubscriptionState::Canceled, 'canceled_at' => $when, 'metadata' => $metadata])->save();
@@ -684,6 +708,9 @@ final class SubscriptionManager
             ->each(function (Subscription $sub) use (&$count): void {
                 $end = $sub->cancel_at;
                 DB::transaction(function () use ($sub, $end): void {
+                    foreach ($sub->items()->where('state', ItemState::Active->value)->get() as $item) {
+                        $this->accruer->settle($item, $end);
+                    }
                     $sub->items()->update(['state' => ItemState::Canceled->value, 'ends_at' => $end]);
                     $sub->forceFill(['state' => SubscriptionState::Canceled, 'canceled_at' => $end])->save();
                 });
@@ -833,6 +860,7 @@ final class SubscriptionManager
 
         return DB::transaction(function () use ($item, $newPrice, $at, $preview, $oldName, $credit): SubscriptionItem {
             $this->usage->rollup($item, $preview->closing);
+            $this->accruer->settle($item, $at, ChargeReason::Change);
 
             if ($credit && $preview->unused->isPositive()) {
                 $this->prorationCharge($item, LineKind::Credit, $preview->unused->negated(), 'Unused '.$oldName);
@@ -980,6 +1008,11 @@ final class SubscriptionManager
 
         $target = new Period($period->start, $newEnd);
         $full = $item->periodAmount();
+
+        // In arrears the moved period is billed for what it ran when it ends.
+        if ($this->accruer->inArrears($item)) {
+            return new RebasePreview($target, null, Money::ofMinor(0, $full->getCurrency()));
+        }
 
         if ($newEnd > $period->end) {
             return new RebasePreview($target, LineKind::Prorated, $this->spanAmount($item, new Period($period->end, $newEnd), $full));

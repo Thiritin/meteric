@@ -199,7 +199,7 @@ final class SubscriptionBuilder
             $this->accruer->accrue($item, $plan, ChargeReason::Initial);
         }
 
-        return $plan->ongoing->end;
+        return $item->current_period->end;
     }
 
     private function oneOffCharge(SubscriptionItem $item, Price $price): void
