@@ -218,7 +218,10 @@ Meteric::cancel($subscription, CarbonImmutable::parse('2026-12-01'));
 Cancellation does not refund; no path moves money.
 
 `now` cancels the items and the subscription immediately (state `Canceled`,
-fires `SubscriptionCanceled`).
+fires `SubscriptionCanceled`). Usage recorded in the running period up to that
+instant is rolled up first, so it is billed rather than lost. A canceled
+subscription is never due again, so call `invoicePending()` for the account to
+issue that last usage charge.
 
 `period_end` and a boundary date schedule the cancel: they set `cancel_at` and
 leave the subscription billable until that boundary. Renewal stops accruing on or

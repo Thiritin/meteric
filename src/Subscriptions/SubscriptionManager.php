@@ -454,6 +454,13 @@ final class SubscriptionManager
 
         if ($at === 'now') {
             $sub = DB::transaction(function () use ($sub, $when, $metadata): Subscription {
+                // Usage consumed in the running window is billed, not forgiven.
+                foreach ($sub->items()->where('state', ItemState::Active->value)->get() as $item) {
+                    $period = $item->current_period;
+                    if ($period !== null && $period->start->lessThan($when)) {
+                        $this->usage->rollup($item, new Period($period->start, $when->min($period->end)));
+                    }
+                }
                 $sub->items()->update(['state' => ItemState::Canceled->value, 'ends_at' => $when]);
                 $sub->forceFill(['state' => SubscriptionState::Canceled, 'canceled_at' => $when, 'metadata' => $metadata])->save();
 
