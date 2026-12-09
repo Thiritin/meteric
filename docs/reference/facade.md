@@ -282,18 +282,20 @@ The collective accounts whose collection date has come, for a billing run.
 
 Record an inbound payment against an invoice and advance its state.
 
-#### `reversePayment(Payment $payment, string $reason): Payment`
+#### `reversePayment(Payment $payment, string $reason, ?Money $amount = null): Payment`
 
 Record a returned payment: the invoice reopens, its charges go back to
-`invoiced`, and `PaymentReversed` fires. A payment reverses once; a second
-attempt throws `PaymentNotReversible`. See
+`invoiced`, and `PaymentReversed` fires. It reverses what the payment still
+holds after earlier reversals and refunds, or `$amount` of it. Nothing left to
+reverse, or an amount above what is held, throws `PaymentNotReversible`. See
 [Reversing a payment](/usage/invoicing#reversing-a-payment).
 
 #### `creditNote(Invoice $invoice, Money $amount, ?string $reason = null, array $meta = []): CreditNote`
 
 Issue a credit note reversing `$amount` (net) of an invoice. The driver mirrors
 the invoice's tax on top and fires `CreditNoteIssued`. Meteric does not refund;
-your gateway does. See [Credit notes and refunds](/usage/invoicing#credit-notes-and-refunds).
+your gateway does. A note that clears what an open or partly paid invoice owes
+settles it and fires `InvoicePaid` with a null payment. See [Credit notes and refunds](/usage/invoicing#credit-notes-and-refunds).
 
 #### `creditNoteLines(Invoice $invoice, array $lines, ?string $reason = null, array $meta = []): CreditNote`
 
@@ -304,7 +306,8 @@ See [Credit note lines](/usage/invoicing#credit-note-lines).
 #### `recordRefund(Payment $payment, Money $amount, ?CreditNote $creditNote = null, ?string $reference = null): Refund`
 
 Record money returned against a payment, up to its unrefunded remainder. The
-payment and its allocations do not change. See
+payment and its allocations do not change; a refund without a credit note
+reopens what the invoice owes by the amount sent back. See
 [Recording a refund](/usage/invoicing#recording-a-refund).
 
 #### `voidInvoice(Invoice $invoice, bool $voidCharges = false): Invoice`

@@ -220,12 +220,14 @@ it('records refunds against a payment up to its unrefunded remainder', function 
 
     Meteric::recordRefund($payment, Money::ofMinor(2380, 'EUR'));
 
-    // The payment, its allocation and the invoice are untouched.
+    // The payment and its allocation are untouched. The 2380 went back without
+    // a credit note, so 3570 - 1190 credited - (3570 - 3570 refunded) is owed again.
     expect($payment->fresh()->amount_minor)->toBe(3570)
         ->and($payment->refundedMinor())->toBe(3570)
         ->and(PaymentAllocation::where('payment_id', $payment->id)->sum('amount_minor'))->toEqual(3570)
         ->and($invoice->fresh()->paid_minor)->toBe(3570)
-        ->and($invoice->fresh()->state)->toBe(InvoiceState::Paid)
+        ->and($invoice->fresh()->state)->toBe(InvoiceState::Open)
+        ->and($invoice->fresh()->outstanding()->getMinorAmount()->toInt())->toBe(2380)
         ->and(Refund::count())->toBe(2);
 });
 

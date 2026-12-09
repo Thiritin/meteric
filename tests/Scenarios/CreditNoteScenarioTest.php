@@ -9,7 +9,9 @@ use Illuminate\Support\Facades\Event;
 use Meteric\Contracts\TaxResolver;
 use Meteric\Enums\ChargeState;
 use Meteric\Enums\InvoiceState;
+use Meteric\Enums\SubscriptionState;
 use Meteric\Events\CreditNoteIssued;
+use Meteric\Events\InvoicePaid;
 use Meteric\Events\InvoiceVoided;
 use Meteric\Facades\Meteric;
 use Meteric\Invoicing\ManualLine;
@@ -119,4 +121,69 @@ it('voids a draft that was never issued', function () {
     expect($void->fresh()->state)->toBe(InvoiceState::Void)
         ->and($void->fresh()->number)->toBeNull()
         ->and(fn () => Meteric::creditNote($void, Money::ofMinor(500, 'EUR')))->toThrow(LogicException::class);
+});
+
+/** Acme in the US on Server M at 30.00: one invoice of 3000, due 2026-03-24. */
+function creditNoteScenarioServerM(): array
+{
+    Story::at('2026-03-10 12:00');
+    $acme = Story::acme();
+    $subscription = Meteric::subscribe()->account($acme)->add(Story::plan('Server M', 3000))->create();
+
+    return [$subscription, Meteric::invoicePending($acme)];
+}
+
+it('settles an unpaid invoice when a credit note and a payment cover it', function () {
+    Event::fake([InvoicePaid::class]);
+    [$subscription, $invoice] = creditNoteScenarioServerM();
+
+    // 3000 - 400 credited leaves 2600 owed.
+    Meteric::creditNote($invoice, Money::ofMinor(400, 'EUR'), 'Outage');
+    expect($invoice->fresh()->state)->toBe(InvoiceState::Open)
+        ->and($invoice->fresh()->outstanding()->getMinorAmount()->toInt())->toBe(2600);
+
+    $payment = Meteric::recordPayment($invoice, Money::ofMinor(2600, 'EUR'), 'transfer-1');
+    Story::at('2026-03-25 12:00');
+
+    expect($invoice->fresh()->state)->toBe(InvoiceState::Paid)
+        ->and($invoice->fresh()->outstanding()->getMinorAmount()->toInt())->toBe(0)
+        ->and($invoice->billedCharges()->map(fn ($c) => $c->fresh()->state)->unique()->values()->all())->toBe([ChargeState::Settled])
+        ->and(Meteric::markOverdue())->toBe(0)
+        ->and($subscription->fresh()->state)->toBe(SubscriptionState::Active);
+    Event::assertDispatched(InvoicePaid::class, fn ($e) => $e->payment->is($payment));
+});
+
+it('settles an unpaid invoice credited in full', function () {
+    Event::fake([InvoicePaid::class]);
+    [$subscription, $invoice] = creditNoteScenarioServerM();
+
+    $note = Meteric::creditNote($invoice, Money::ofMinor(3000, 'EUR'), 'Ordered in error');
+    Story::at('2026-03-25 12:00');
+
+    expect($invoice->fresh()->state)->toBe(InvoiceState::Paid)
+        ->and($invoice->fresh()->paid_minor)->toBe(0)
+        ->and(Meteric::markOverdue())->toBe(0)
+        ->and($subscription->fresh()->state)->toBe(SubscriptionState::Active);
+    Event::assertDispatched(InvoicePaid::class, fn ($e) => $e->payment === null && $e->creditNote->is($note));
+});
+
+it('brings a past due subscription back once nothing it billed is overdue', function () {
+    [$subscription, $march] = creditNoteScenarioServerM();
+    Story::at('2026-04-10 12:00');
+    Meteric::renew($subscription->fresh());
+    $april = Meteric::invoicePending($subscription->account);
+
+    // March fell due on 03-24 and April on 04-24; both are overdue on 04-25.
+    Story::at('2026-04-25 12:00');
+    expect(Meteric::markOverdue())->toBe(2)
+        ->and($subscription->fresh()->state)->toBe(SubscriptionState::PastDue);
+
+    // March paid, April still overdue: past due stays.
+    Meteric::recordPayment($march, Money::ofMinor(3000, 'EUR'));
+    expect($subscription->fresh()->state)->toBe(SubscriptionState::PastDue);
+
+    // April credited in full: nothing is overdue any more.
+    Meteric::creditNote($april, Money::ofMinor(3000, 'EUR'), 'Outage');
+    expect($april->fresh()->state)->toBe(InvoiceState::Paid)
+        ->and($subscription->fresh()->state)->toBe(SubscriptionState::Active);
 });

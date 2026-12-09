@@ -108,7 +108,8 @@ can have a parent for consolidated billing.
 - **Relationships:** `account()`, `lines()`, `creditNotes()`, `payments()`.
 - **Derived:** `billedCharges(): Collection` and `billedSubscriptions(): Collection` resolve through the lines (`invoice_lines.charge_id`). The old `charges()` / `subscriptions()` names still work but are deprecated.
 - **Helpers:**
-  - `total(): Money`, `outstanding(): Money`.
+  - `total(): Money`, `outstanding(): Money` (total less credit notes less what was paid and kept, never below zero).
+  - `balanceMinor(): int` (outstanding, signed), `creditedMinor(): int` (gross of non-void credit notes), `refundedMinor(): int` (refunds of payments applied to it).
   - `isPaid(): bool`, `isOverdue(): bool`.
 
 ## InvoiceLine

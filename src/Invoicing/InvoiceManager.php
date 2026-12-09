@@ -22,6 +22,7 @@ use Meteric\Enums\InvoiceSchedule;
 use Meteric\Enums\InvoiceSplit;
 use Meteric\Enums\InvoiceState;
 use Meteric\Enums\LineKind;
+use Meteric\Enums\SubscriptionState;
 use Meteric\Events\CreditNoteIssued;
 use Meteric\Events\InvoiceIssued;
 use Meteric\Events\InvoicePaid;
@@ -385,13 +386,23 @@ final class InvoiceManager
                 );
             }
 
-            return Models::query(Refund::class)->create([
+            $refund = Models::query(Refund::class)->create([
                 'payment_id' => $locked->id,
                 'credit_note_id' => $creditNote?->id,
                 'amount_minor' => $minor,
                 'currency' => $currency,
                 'reference' => $reference,
             ]);
+
+            // Money back without a matching credit note reopens the claim.
+            $invoiceIds = $locked->allocations()->applications()->pluck('invoice_id');
+            foreach (Models::query(Invoice::class)->whereKey($invoiceIds)->lockForUpdate()->get() as $invoice) {
+                if (in_array($invoice->state, [InvoiceState::Paid, InvoiceState::PartiallyPaid], true)) {
+                    $this->applyBalance($invoice);
+                }
+            }
+
+            return $refund;
         });
     }
 
@@ -438,7 +449,70 @@ final class InvoiceManager
         $note = Models::query(CreditNote::class)->findOrFail($result->creditNoteId);
         CreditNoteIssued::dispatch($note);
 
+        // A note reduces what is owed; one that clears it settles the invoice.
+        if (in_array($invoice->state, [InvoiceState::Open, InvoiceState::PartiallyPaid], true) && $this->applyBalance($invoice)) {
+            InvoicePaid::dispatch($invoice, null, $note);
+        }
+
         return $note;
+    }
+
+    /**
+     * Put an issued invoice in the state its balance says, settle or unsettle
+     * its charges to match, and return a subscription it held past due to
+     * active. Saves paid_minor as set by the caller.
+     *
+     * @return bool whether this call settled it
+     */
+    private function applyBalance(Invoice $invoice): bool
+    {
+        $wasPaid = $invoice->state === InvoiceState::Paid;
+        $settled = $invoice->balanceMinor() <= 0;
+
+        $invoice->forceFill([
+            'state' => match (true) {
+                $settled => InvoiceState::Paid,
+                $invoice->paid_minor > $invoice->refundedMinor() => InvoiceState::PartiallyPaid,
+                default => InvoiceState::Open,
+            },
+            'paid_at' => $settled ? ($wasPaid ? $invoice->paid_at : now()) : null,
+        ])->save();
+
+        if ($settled === $wasPaid) {
+            return false;
+        }
+
+        $chargeIds = $invoice->lines()->whereNotNull('charge_id')->pluck('charge_id')->unique();
+        foreach (Models::query(Charge::class)->whereIn('id', $chargeIds)->get() as $charge) {
+            $settled ? $charge->markSettled() : $charge->unsettle();
+        }
+
+        if ($settled) {
+            $this->recoverPastDue($invoice);
+        }
+
+        return $settled;
+    }
+
+    /** Past due subscriptions this invoice billed go active once none of their invoices is overdue. */
+    private function recoverPastDue(Invoice $invoice): void
+    {
+        foreach ($invoice->billedSubscriptions() as $subscription) {
+            if ($subscription->state !== SubscriptionState::PastDue) {
+                continue;
+            }
+
+            $overdue = Models::query(Invoice::class)
+                ->whereKeyNot($invoice->id)
+                ->whereIn('state', [InvoiceState::Open->value, InvoiceState::PartiallyPaid->value])
+                ->whereNotNull('overdue_at')
+                ->whereHas('lines', fn (Builder $q) => $q->whereIn('charge_id', Models::query(Charge::class)->where('subscription_id', $subscription->id)->select('id')))
+                ->exists();
+
+            if (! $overdue) {
+                $subscription->forceFill(['state' => SubscriptionState::Active])->save();
+            }
+        }
     }
 
     /**
@@ -735,22 +809,8 @@ final class InvoiceManager
                 'amount_minor' => $amount->getMinorAmount()->toInt(),
             ]);
 
-            $paid = $locked->paid_minor + $amount->getMinorAmount()->toInt();
-            $fullyPaid = $paid >= $locked->total_minor;
-            $locked->forceFill([
-                'paid_minor' => $paid,
-                'state' => $fullyPaid ? InvoiceState::Paid : InvoiceState::PartiallyPaid,
-                'paid_at' => $fullyPaid ? now() : $locked->paid_at,
-            ])->save();
-
-            // A fully paid invoice settles the charges it billed. A partial
-            // payment leaves them invoiced.
-            if ($fullyPaid) {
-                $chargeIds = $locked->lines()->whereNotNull('charge_id')->pluck('charge_id')->unique();
-                foreach (Models::query(Charge::class)->whereIn('id', $chargeIds)->get() as $charge) {
-                    $charge->markSettled();
-                }
-            }
+            $locked->paid_minor += $amount->getMinorAmount()->toInt();
+            $this->applyBalance($locked);
 
             // Reflect the committed state onto the caller's model so the event
             // dispatch below and the returned invoice see the new paid state.
@@ -779,15 +839,17 @@ final class InvoiceManager
      * `open` with the charges it billed unsettled. Moving the money is the
      * gateway's; recording that it went is this.
      *
-     * A payment whose allocations have all been taken back already is refused,
-     * so a redelivered gateway event cannot reverse the same money twice, and
-     * no allocation is ever taken back for more than it applied.
+     * Only the money still held is taken back: what the payment applied, less
+     * what was reversed and refunded already. $amount takes back part of that,
+     * and more than is held is refused. A payment with nothing left to take
+     * back is refused, so a redelivered gateway event cannot reverse the same
+     * money twice.
      *
      * @throws PaymentNotReversible
      */
-    public function reversePayment(Payment $payment, string $reason): Payment
+    public function reversePayment(Payment $payment, string $reason, ?Money $amount = null): Payment
     {
-        $reversals = DB::transaction(function () use ($payment, $reason): array {
+        $reversals = DB::transaction(function () use ($payment, $reason, $amount): array {
             $locked = Models::query(Payment::class)->whereKey($payment->id)->lockForUpdate()->firstOrFail();
 
             $applications = $locked->allocations()->applications()->get();
@@ -796,20 +858,40 @@ final class InvoiceManager
                 throw new PaymentNotReversible("Payment {$locked->id} is allocated to no invoice.");
             }
 
-            $written = [];
-
+            // Refunds are not tied to an allocation, so they come off the first ones.
+            $refunded = $locked->refundedMinor();
+            $held = [];
             foreach ($applications as $application) {
                 $remaining = (int) $application->amount_minor - $application->reversedMinor();
+                $off = min($refunded, max(0, $remaining));
+                $refunded -= $off;
+                $held[] = [$application, $remaining - $off];
+            }
 
-                if ($remaining <= 0) {
+            $heldMinor = array_sum(array_column($held, 1));
+            $wanted = $amount === null ? $heldMinor : $amount->getMinorAmount()->toInt();
+
+            if ($heldMinor <= 0) {
+                throw new PaymentNotReversible("Payment {$locked->id} has nothing left to reverse.");
+            }
+            if ($amount !== null && $amount->getCurrency()->getCurrencyCode() !== $locked->currency) {
+                throw new \InvalidArgumentException("Reversal currency {$amount->getCurrency()->getCurrencyCode()} does not match payment currency {$locked->currency}.");
+            }
+            if ($wanted <= 0 || $wanted > $heldMinor) {
+                throw new PaymentNotReversible("Reversal of {$wanted} is outside the {$heldMinor} payment {$locked->id} still holds.");
+            }
+
+            $written = [];
+
+            foreach ($held as [$application, $remaining]) {
+                $take = min($wanted, $remaining);
+
+                if ($take <= 0) {
                     continue;
                 }
 
-                $written[] = $this->reverseAllocation($application, $remaining, $reason);
-            }
-
-            if ($written === []) {
-                throw new PaymentNotReversible("Payment {$locked->id} has already been reversed in full.");
+                $written[] = $this->reverseAllocation($application, $take, $reason);
+                $wanted -= $take;
             }
 
             return $written;
@@ -849,29 +931,8 @@ final class InvoiceManager
             'reason' => $reason,
         ]);
 
-        $wasPaid = $invoice->state === InvoiceState::Paid;
-        $paid = (int) $invoice->paid_minor - $amount;
-
-        $invoice->forceFill([
-            'paid_minor' => $paid,
-            'state' => match (true) {
-                $paid >= (int) $invoice->total_minor => InvoiceState::Paid,
-                $paid > 0 => InvoiceState::PartiallyPaid,
-                default => InvoiceState::Open,
-            },
-            'paid_at' => $paid >= (int) $invoice->total_minor ? $invoice->paid_at : null,
-        ])->save();
-
-        // Only what a full payment settled comes back. A charge on an invoice
-        // that was never fully paid was never settled, and `unsettle()` leaves
-        // every other state alone.
-        if ($wasPaid && $invoice->state !== InvoiceState::Paid) {
-            $chargeIds = $invoice->lines()->whereNotNull('charge_id')->pluck('charge_id')->unique();
-
-            foreach (Models::query(Charge::class)->whereIn('id', $chargeIds)->get() as $charge) {
-                $charge->unsettle();
-            }
-        }
+        $invoice->paid_minor -= $amount;
+        $this->applyBalance($invoice);
 
         return [$invoice, $allocation];
     }

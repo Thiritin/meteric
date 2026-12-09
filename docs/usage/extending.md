@@ -12,7 +12,7 @@ All live in `Meteric\Events`. Register listeners the normal Laravel way.
 | Event | Fired when | Carries |
 |-------|-----------|---------|
 | `InvoiceIssued` | an invoice is issued | `Invoice` |
-| `InvoicePaid` | an invoice is paid in full | `Invoice`, `Payment` |
+| `InvoicePaid` | nothing is left outstanding on an invoice | `Invoice`, `?Payment`, `?CreditNote` (the note, when one settled it) |
 | `InvoicePartiallyPaid` | a part payment lands | `Invoice`, `Payment` |
 | `PaymentReversed` | a payment is taken back off an invoice | `Payment`, `Invoice`, `string $reason`, `PaymentAllocation` |
 | `InvoiceVoided` | an unpaid invoice is voided | `Invoice` |
@@ -63,6 +63,8 @@ brings it all back. There is nothing addon-specific to toggle.
 Schedule the scan. It flags issued, unpaid invoices past `due_at` (set from
 `config('meteric.invoice.net_days')`), moves their `active`/`trialing`
 subscriptions to `past_due`, and fires `InvoiceOverdue` and `SubscriptionPastDue`.
+Once the invoice is settled, by payment or credit note, such a subscription is
+`active` again unless another of its invoices is still overdue.
 
 ```php
 // routes/console.php

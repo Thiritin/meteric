@@ -9,6 +9,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Collection;
+use Meteric\Enums\CreditState;
 use Meteric\Enums\InvoiceState;
 use Meteric\Support\Models;
 use Meteric\Tax\TaxContext;
@@ -132,7 +133,7 @@ class Invoice extends MetericModel
     /**
      * The charges this invoice bills, derived through its lines (a charge is
      * linked only via invoice_lines.charge_id). Manual lines carry no charge.
-     * Not a relationship — it executes a query and returns the set.
+     * Not a relationship: it executes a query and returns the set.
      *
      * @return Collection<int, Charge>
      */
@@ -167,7 +168,7 @@ class Invoice extends MetericModel
 
     /**
      * Subscriptions this invoice bills, via its charges. Use in an InvoicePaid
-     * listener to resume the right services after payment. Not a relationship —
+     * listener to resume the right services after payment. Not a relationship:
      * it executes a query and returns the set.
      *
      * @return Collection<int, Subscription>
@@ -195,9 +196,36 @@ class Invoice extends MetericModel
         return Money::ofMinor($this->total_minor, $this->currency);
     }
 
+    /** What is still owed: the total less credit notes and less what was paid and kept. */
     public function outstanding(): Money
     {
-        return Money::ofMinor(max(0, $this->total_minor - $this->paid_minor), $this->currency);
+        return Money::ofMinor(max(0, $this->balanceMinor()), $this->currency);
+    }
+
+    /** Outstanding, signed: below zero when more was paid and kept than is owed. */
+    public function balanceMinor(): int
+    {
+        return $this->total_minor - $this->creditedMinor() - ($this->paid_minor - $this->refundedMinor());
+    }
+
+    /** Gross of the non-void credit notes against this invoice. */
+    public function creditedMinor(): int
+    {
+        return (int) $this->creditNotes()
+            ->where('state', '!=', CreditState::Void->value)
+            ->selectRaw('coalesce(sum(amount_minor + tax_minor), 0) as gross')
+            ->value('gross');
+    }
+
+    /**
+     * Refunds against the payments applied to this invoice. recordPayment
+     * applies a payment to one invoice, so every refund of it is this one's.
+     */
+    public function refundedMinor(): int
+    {
+        return (int) Models::query(Refund::class)
+            ->whereIn('payment_id', $this->payments()->whereNull('reverses_allocation_id')->select('payment_id'))
+            ->sum('amount_minor');
     }
 
     public function isPaid(): bool

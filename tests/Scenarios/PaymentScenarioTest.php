@@ -117,3 +117,30 @@ it('bills a return fee on its own invoice and keeps the reopened claim', functio
     // Money moved against it, so the claim is corrected by a credit note.
     expect(fn () => Meteric::voidInvoice($invoice->fresh()))->toThrow(LogicException::class);
 });
+
+it('reverses only what a refunded payment still holds', function () {
+    Story::at('2026-03-10 12:00');
+    $acme = Story::acme();
+    Meteric::subscribe()->account($acme)->add(Story::plan('Server M', 3000))->create();
+    $invoice = Meteric::invoicePending($acme);
+
+    // Paid 3000, then 400 credited and refunded: 3000 - 400 - (3000 - 400) = 0 owed.
+    $payment = Meteric::recordPayment($invoice, Money::ofMinor(3000, 'EUR'), 'card-1');
+    $note = Meteric::creditNote($invoice, Money::ofMinor(400, 'EUR'), 'Outage');
+    Meteric::recordRefund($payment, Money::ofMinor(400, 'EUR'), $note, 'refund-1');
+    expect($invoice->fresh()->state)->toBe(InvoiceState::Paid);
+
+    // The card is charged back: 2600 is all the payment still holds.
+    expect(fn () => Meteric::reversePayment($payment, 'chargeback', Money::ofMinor(2601, 'EUR')))->toThrow(PaymentNotReversible::class);
+    Meteric::reversePayment($payment, 'chargeback', Money::ofMinor(1000, 'EUR'));
+    Meteric::reversePayment($payment, 'chargeback');
+
+    // 3000 - 400 credited - (400 paid - 400 refunded) = 2600 owed again.
+    $invoice->refresh();
+    expect($invoice->paid_minor)->toBe(400)
+        ->and($invoice->state)->toBe(InvoiceState::Open)
+        ->and($invoice->outstanding()->getMinorAmount()->toInt())->toBe(2600)
+        ->and($payment->fresh()->reversedMinor())->toBe(2600)
+        ->and(paymentScenarioChargeStates($invoice))->toBe([ChargeState::Invoiced])
+        ->and(fn () => Meteric::reversePayment($payment, 'redelivered'))->toThrow(PaymentNotReversible::class);
+});

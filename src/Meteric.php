@@ -19,6 +19,7 @@ use Meteric\Enums\InvoiceSplit;
 use Meteric\Enums\LineKind;
 use Meteric\Enums\UpgradePolicy;
 use Meteric\Exceptions\AccountNotTransferable;
+use Meteric\Exceptions\PaymentNotReversible;
 use Meteric\Invoicing\InvoiceManager;
 use Meteric\Invoicing\ManualLine;
 use Meteric\Models\Addon;
@@ -55,7 +56,7 @@ use Meteric\Usage\UsageRollup;
 
 /**
  * Package entrypoint. Resolved from the container; exposed via the Meteric
- * facade. Every operation delegates to its domain manager — invoicing lives in
+ * facade. Every operation delegates to its domain manager: invoicing lives in
  * InvoiceManager, lifecycle in SubscriptionManager, mutations in ItemManager,
  * orders in OrderManager, and metering in UsageRollup.
  */
@@ -289,10 +290,15 @@ final class Meteric
         return $this->invoices->recordPayment($invoice, $amount, $reference);
     }
 
-    /** Take a payment back off the invoices it paid, leaving what is owed owed. */
-    public function reversePayment(Payment $payment, string $reason): Payment
+    /**
+     * Take a payment back off the invoices it paid, leaving what is owed owed.
+     * Reverses what the payment still holds after refunds, or $amount of it.
+     *
+     * @throws PaymentNotReversible
+     */
+    public function reversePayment(Payment $payment, string $reason, ?Money $amount = null): Payment
     {
-        return $this->invoices->reversePayment($payment, $reason);
+        return $this->invoices->reversePayment($payment, $reason, $amount);
     }
 
     public function driver(): InvoiceDriver

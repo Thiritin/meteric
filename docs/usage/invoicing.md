@@ -449,11 +449,11 @@ Meteric::recordPayment($invoice, Money::of('49.98', 'EUR'), 'pi_123');
 ```
 
 This creates a `Payment` and a `PaymentAllocation` and advances the invoice state:
-`partially_paid` while the running total is below the invoice total, `paid` once it
-reaches it, firing `InvoicePartiallyPaid` or `InvoicePaid`. A full payment settles
-the charges the invoice billed. A payment above what is outstanding is allocated in
-full, so `paid_minor` exceeds the total and `outstanding()` reads zero; sending the
-excess back is a [refund](#recording-a-refund) against that payment. The
+`partially_paid` while something is still outstanding, `paid` once nothing is,
+firing `InvoicePartiallyPaid` or `InvoicePaid`. A full payment settles the charges
+the invoice billed. A payment above what is outstanding is allocated in full, so
+`paid_minor` exceeds the total and `outstanding()` reads zero; sending the excess
+back is a [refund](#recording-a-refund) against that payment. The
 reference is unique across payments, so the database refuses a gateway event
 recorded twice under the same reference. Read the position off the invoice:
 
@@ -463,6 +463,21 @@ $invoice->outstanding();  // Money still owed
 $invoice->isPaid();       // bool
 $invoice->isOverdue();    // bool, issued, past due, not paid
 ```
+
+**Outstanding is the total less credit notes less what was paid and kept:**
+`total - credited - (paid - refunded)`, where `credited` is the gross of every
+non-void credit note on the invoice and `refunded` is every refund recorded
+against a payment applied to it. `balanceMinor()` is the same figure signed, below
+zero when more was kept than is owed; `creditedMinor()` and `refundedMinor()` read
+the two parts. An invoice whose outstanding reaches zero is `paid`, whether a
+payment or a [credit note](#credit-notes-and-refunds) got it there, so an invoice
+of 30.00 with a 4.00 note is paid by 26.00 and never goes overdue for the 4.00.
+Refunds are attributed through the payment's allocation. `recordPayment` applies a
+payment to exactly one invoice, so every refund of it belongs to that invoice.
+
+**A paid invoice brings its subscriptions back from `past_due`.** When an invoice
+settles, each subscription it billed that `markOverdue` set to `past_due` returns
+to `active`, unless another invoice billing it is still open and overdue.
 
 ### Reversing a payment
 
@@ -478,17 +493,20 @@ Each allocation the payment made is answered by a **negative allocation of its
 own**, so the original row is still there with what it applied and when, and
 `sum(amount_minor)` over an invoice is what is allocated to it now. The invoice's
 `paid_minor` falls by the same amount, its state goes back to `partially_paid` or
-`open`, `paid_at` is cleared once paid falls below the total, and the charges a
+`open`, `paid_at` is cleared once something is outstanding again, and the charges a
 full payment settled go back to `invoiced`. A `PaymentReversed` event carries the
 payment, the invoice, the reason and the negative allocation, which is the
 identifier a listener keys on to run once.
 
-`reversePayment(Payment $payment, string $reason): Payment` reverses everything
-the payment still has applied. A payment with nothing applied left, and one
-allocated to no invoice at all, both raise
+`reversePayment(Payment $payment, string $reason, ?Money $amount = null): Payment`
+reverses what the payment still holds: what it applied, less what was reversed
+and [refunded](#recording-a-refund) already. A payment of 30.00 with 4.00 refunded
+is charged back for 26.00, and with a 4.00 credit note behind the refund the
+invoice is left with 26.00 outstanding. Pass `$amount` for a partial chargeback; a
+later call without it reverses the rest. A payment with nothing left to reverse,
+one allocated to no invoice at all, and an amount above what it holds all raise
 `Meteric\Exceptions\PaymentNotReversible`, so a redelivered gateway event cannot
-take the same money back twice. No allocation is ever reversed for more than it
-applied.
+take the same money back twice.
 
 The reversal writes no credit note and no refund, because the buyer owes what they
 owed. Moving the money is the gateway's and the bank's; recording that it went is
@@ -523,7 +541,10 @@ EUR credit at 19% VAT comes to 11.90 EUR gross. `$meta` is stored on the note's
 `metadata`. A note built from a single amount has no lines. A credit note answers
 an issued claim, so crediting a draft or a void invoice raises `LogicException`,
 and the net credited across every non-void note on an invoice never exceeds its
-net (`InvalidArgumentException`). The `CreditNote` model carries `amount_minor` (net), `tax_minor`
+net (`InvalidArgumentException`). A note lowers what the invoice has
+[outstanding](#payments); on an open or partly paid invoice, one that brings it to
+zero settles it and fires `InvoicePaid` with a null `payment` and the note as
+`creditNote`. The `CreditNote` model carries `amount_minor` (net), `tax_minor`
 (mirrored), `currency`, `number`, `reason`, `metadata` and `state`, and `gross()`.
 
 ### Credit note lines
@@ -567,8 +588,10 @@ $payment->refunds;           // Refund rows
 records the gross amount returned, optionally tied to the credit note that
 justified it. It refuses more than the payment's unrefunded remainder, a currency
 mismatch, or a non-positive amount. The payment, its allocations and the invoice's
-`paid_minor` and state are left as they were: what came in and what went back out
-both stay readable. Moving the money is still your gateway's job.
+`paid_minor` are left as they were: what came in and what went back out both stay
+readable. A refund raises what is [outstanding](#payments), so one covered by a
+credit note leaves a paid invoice paid, and one without a note reopens the claim
+for the amount sent back. Moving the money is still your gateway's job.
 
 With the [Lexware Office driver](#lexware-office-lexoffice), `creditNote()` also
 POSTs a real credit-note document to lexoffice (`POST /v1/credit-notes?finalize=true`)
