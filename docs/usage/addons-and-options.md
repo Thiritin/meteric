@@ -19,6 +19,10 @@ The addon's price is prorated over the item's remaining period and booked as a
 price. Like options, an active addon then recurs: every renewal bills it again
 for the new period through the same price engine (tiers included).
 
+Unlike an option, an addon's amount is not scaled to the item's term: each
+period of the item bills one period of the addon's price. Book an addon on a
+price with the item's interval, a yearly price on a yearly item.
+
 ### Groups
 
 Pass a `group` to make addons mutually exclusive within that group. Booking a

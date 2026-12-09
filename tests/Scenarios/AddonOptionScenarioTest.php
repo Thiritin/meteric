@@ -1,0 +1,207 @@
+<?php
+
+declare(strict_types=1);
+
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Event;
+use Meteric\Enums\DowngradePolicy;
+use Meteric\Enums\ItemState;
+use Meteric\Enums\LineKind;
+use Meteric\Enums\OptionType;
+use Meteric\Enums\PricingModel;
+use Meteric\Events\SubscriptionRenewed;
+use Meteric\Facades\Meteric;
+use Meteric\Models\Invoice;
+use Meteric\Models\Price;
+use Meteric\Models\Product;
+use Meteric\Models\ProductOption;
+use Meteric\Models\ProductOptionValue;
+use Meteric\Tests\Scenarios\Story;
+
+uses(RefreshDatabase::class);
+
+/**
+ * Invoice lines as [label, kind, amount_minor]. Every line carries the plan's
+ * title, so extras are labelled by their description and the base by its title.
+ *
+ * @return list<array{0: ?string, 1: string, 2: int}>
+ */
+function aoScenarioLines(Invoice $invoice): array
+{
+    return $invoice->lines()->orderBy('sort')->get()
+        ->map(fn ($l) => [$l->kind === LineKind::Recurring ? $l->title : $l->description, $l->kind->value, (int) $l->amount_minor])
+        ->all();
+}
+
+/** A recurring addon price on its own product, on the given term. */
+function aoScenarioExtra(string $name, int $minor, string $interval, array $attributes = []): Price
+{
+    return Story::plan($name, $minor, $interval, attributes: $attributes, product: Story::product($name, attributes: ['type' => 'addon']));
+}
+
+/** Monthly: 24 of 30 days left on Apr 7, 6 left on Apr 25. Yearly: 292 and 73 of 365 left. */
+dataset('ao terms', [
+    'prepaid monthly' => ['month', 1, '2026-04-07', '2026-04-25', '2026-05-01'],
+    'prepaid yearly' => ['year', 12, '2026-06-13', '2027-01-18', '2027-04-01'],
+]);
+
+dataset('ao policies', [
+    'credit' => [DowngradePolicy::Credit],
+    'discard' => [DowngradePolicy::Discard],
+]);
+
+it('books, grows, swaps and shrinks addons and renews them with the base', function (
+    string $interval, int $k, string $early, string $late, string $renewal, DowngradePolicy $policy,
+) {
+    Event::fake([SubscriptionRenewed::class]);
+    Story::at('2026-04-01');
+    $acme = Story::acme();
+    $sub = Meteric::subscribe()->account($acme)->add(Story::plan('Server S', 1000 * $k, $interval))->create();
+    $item = $sub->items->first();
+    $ipv4 = aoScenarioExtra('Extra IPv4', 200 * $k, $interval);
+    $backupS = aoScenarioExtra('Backup slot S', 300 * $k, $interval);
+    $backupL = aoScenarioExtra('Backup slot L', 500 * $k, $interval);
+    $credits = $policy === DowngradePolicy::Credit;
+
+    expect(aoScenarioLines(Meteric::invoicePending($acme)))->toBe([['Server S', 'recurring', 1000 * $k]]);
+
+    // Four fifths of the period left: every increase is charged now, prorated.
+    $at = Story::at($early);
+    $ip = Meteric::addAddon($item, $ipv4, qty: 2, at: $at, downgrade: $policy);
+    expect(aoScenarioLines(Meteric::invoicePending($acme)))->toBe([['Extra IPv4', 'addon', 320 * $k]]);
+
+    $small = Meteric::addAddon($item, $backupS, group: 'backup', at: $at, downgrade: $policy);
+    expect(aoScenarioLines(Meteric::invoicePending($acme)))->toBe([['Backup slot S', 'addon', 240 * $k]]);
+
+    $large = Meteric::addAddon($item, $backupL, group: 'backup', at: $at, downgrade: $policy);
+    $swapUp = Meteric::invoicePending($acme);
+    expect($small->fresh()->state)->toBe(ItemState::Canceled)
+        ->and($swapUp->total_minor)->toBe(160 * $k)
+        ->and(aoScenarioLines($swapUp))->toBe($credits
+            ? [['Removed Backup slot S', 'credit', -240 * $k], ['Backup slot L', 'addon', 400 * $k]]
+            : [['Backup slot L', 'addon', 160 * $k]]);
+
+    Meteric::setAddonQuantity($ip, 3, $at, $policy);
+    expect(aoScenarioLines(Meteric::invoicePending($acme)))->toBe([['Extra IPv4', 'addon', 160 * $k]]);
+
+    // One fifth left: decreases credit or forfeit. A net credit is never invoiced on its own.
+    $at = Story::at($late);
+    Meteric::setAddonQuantity($ip, 1, $at, $policy);
+    Meteric::addAddon($item, $backupS, group: 'backup', at: $at, downgrade: $policy);
+    expect(Meteric::invoicePending($acme))->toBeNull()
+        ->and($large->fresh()->state)->toBe(ItemState::Canceled);
+
+    Story::at($renewal);
+    Meteric::renew($sub->fresh());
+    $invoice = Meteric::invoicePending($acme);
+
+    $renewed = [['Server S', 'recurring', 1000 * $k], ['Extra IPv4', 'addon', 200 * $k], ['Backup slot S', 'addon', 300 * $k]];
+    $held = [['Extra IPv4', 'credit', -80 * $k], ['Removed Backup slot L', 'credit', -100 * $k], ['Backup slot S', 'addon', 60 * $k]];
+
+    expect(aoScenarioLines($invoice))->toEqualCanonicalizing($credits ? [...$held, ...$renewed] : $renewed)
+        ->and($invoice->subtotal_minor)->toBe(($credits ? 1380 : 1500) * $k)
+        ->and($invoice->tax_minor)->toBe(0)
+        ->and($invoice->total_minor)->toBe(($credits ? 1380 : 1500) * $k);
+    Event::assertDispatched(SubscriptionRenewed::class);
+})->with('ao terms')->with('ao policies');
+
+it('removes an addon so the renewal bills the base alone', function (
+    string $interval, int $k, string $early, string $late, string $renewal, DowngradePolicy $policy,
+) {
+    Story::at('2026-04-01');
+    $acme = Story::acme();
+    $sub = Meteric::subscribe()->account($acme)->add(Story::plan('Server S', 1000 * $k, $interval))->create();
+    $addon = Meteric::addAddon($sub->items->first(), aoScenarioExtra('Backup slot', 500 * $k, $interval));
+    expect(Meteric::invoicePending($acme)->total_minor)->toBe(1500 * $k);
+
+    Meteric::removeAddon($addon, Story::at($late), $policy);
+    expect(Meteric::invoicePending($acme))->toBeNull()
+        ->and($addon->fresh()->state)->toBe(ItemState::Canceled);
+
+    Story::at($renewal);
+    Meteric::renew($sub->fresh());
+    $invoice = Meteric::invoicePending($acme);
+
+    expect(aoScenarioLines($invoice))->toEqualCanonicalizing($policy === DowngradePolicy::Credit
+        ? [['Server S', 'recurring', 1000 * $k], ['Removed Backup slot', 'credit', -100 * $k]]
+        : [['Server S', 'recurring', 1000 * $k]])
+        ->and($invoice->total_minor)->toBe(($policy === DowngradePolicy::Credit ? 900 : 1000) * $k);
+})->with('ao terms')->with('ao policies');
+
+it('prices a relative addon off the base and renews it at the same share', function (
+    string $interval, int $k, string $early, string $late, string $renewal,
+) {
+    Story::at('2026-04-01');
+    $acme = Story::acme();
+    $sub = Meteric::subscribe()->account($acme)->add(Story::plan('Server S', 1000 * $k, $interval))->create();
+    Meteric::invoicePending($acme);
+    $backups = aoScenarioExtra('Backup slot', 0, $interval, ['pricing_model' => PricingModel::Relative, 'percent' => 20]);
+
+    Meteric::addAddon($sub->items->first(), $backups, qty: 5, at: Story::at($early));
+    expect(aoScenarioLines(Meteric::invoicePending($acme)))->toBe([['20% of Server S', 'addon', 160 * $k]]);
+
+    Story::at($renewal);
+    Meteric::renew($sub->fresh());
+
+    expect(aoScenarioLines(Meteric::invoicePending($acme)))->toEqualCanonicalizing([
+        ['Server S', 'recurring', 1000 * $k],
+        ['20% of Server S', 'addon', 200 * $k],
+    ]);
+})->with('ao terms');
+
+/**
+ * Storage GB on a quantity option at 0,10 a GB a month. A yearly item either
+ * scales that to 1,20 a GB a year or books the value's yearly term price of 1,00.
+ */
+dataset('ao storage', [
+    'prepaid monthly' => ['month', null, '2026-04-07', '2026-04-25', '2026-05-01', 1000, [800, 400, -200, 500]],
+    'prepaid yearly, scaled' => ['year', null, '2026-06-13', '2027-01-18', '2027-04-01', 12000, [9600, 4800, -2400, 6000]],
+    'prepaid yearly, term price' => ['year', 100, '2026-06-13', '2027-01-18', '2027-04-01', 12000, [8000, 4000, -2000, 5000]],
+]);
+
+it('grows and shrinks a storage option and renews it per term', function (
+    string $interval, ?int $termMinor, string $early, string $late, string $renewal, int $base, array $expected, DowngradePolicy $policy,
+) {
+    Story::at('2026-04-01');
+    $acme = Story::acme();
+    $plan = Story::plan('Server S', $base, $interval);
+    $sub = Meteric::subscribe()->account($acme)->add($plan)->create();
+    $item = $sub->items->first();
+    Meteric::invoicePending($acme);
+
+    $storage = ProductOption::create([
+        'product_id' => $plan->product_id, 'key' => 'storage', 'label' => 'Storage GB',
+        'type' => OptionType::Quantity, 'min_qty' => 0, 'max_qty' => 500,
+    ]);
+    $perGb = Story::plan('Storage GB', 10, 'month', attributes: ['pricing_model' => PricingModel::PerUnit]);
+    $gb = ProductOptionValue::create(['option_id' => $storage->id, 'value' => 'gb', 'label' => 'GB', 'price_id' => $perGb->id]);
+    if ($termMinor !== null) {
+        $gb->setTermPrice(Story::plan('Storage GB', $termMinor, 'year', attributes: ['pricing_model' => PricingModel::PerUnit], product: $perGb->product));
+    }
+    [$add, $grow, $shrink, $renewed] = $expected;
+
+    $at = Story::at($early);
+    $option = Meteric::chooseOption($item, $gb, 100, $at, $policy);
+    expect(aoScenarioLines(Meteric::invoicePending($acme)))->toBe([['Storage', 'option', $add]]);
+
+    Meteric::setOption($item, 'storage', 'gb', 'quantity', $option->price, 150, $at, downgrade: $policy);
+    expect(aoScenarioLines(Meteric::invoicePending($acme)))->toBe([['Storage', 'option', $grow]]);
+
+    Meteric::chooseOption($item, $gb, 50, Story::at($late), $policy);
+    expect(Meteric::invoicePending($acme))->toBeNull()
+        ->and($option->fresh()->quantity)->toBe(50.0);
+
+    Story::at($renewal);
+    Meteric::renew($sub->fresh());
+    $invoice = Meteric::invoicePending($acme);
+
+    $lines = [['Server S', 'recurring', $base], ['Storage', 'option', $renewed]];
+    $credits = $policy === DowngradePolicy::Credit;
+    expect(aoScenarioLines($invoice))->toEqualCanonicalizing($credits ? [...$lines, ['Storage', 'credit', $shrink]] : $lines)
+        ->and($invoice->total_minor)->toBe($base + $renewed + ($credits ? $shrink : 0));
+})->with('ao storage')->with('ao policies');
+
+it('bills an addon booked mid-period on a postpaid item once, at period end', function () {
+    // Server S in arrears from Apr 1, Extra IPv4 at 200 a month booked on Apr 25:
+    // the May 1 invoice bills April, 1000 plus 200 x 6/30 = 1040.
+})->todo('A fixed in_arrears price accrues at period start like in_advance, so postpaid timing cannot be shown.');
