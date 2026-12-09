@@ -254,9 +254,10 @@ option, an addon) whose window runs past the instant, with the part after it:
 
 Usage-based plans bill in arrears at the real rate. There is no prepaid value to
 prorate or forfeit, so `changePlan()` ignores the policies for any in-arrears
-item: the change is rate-forward. Usage before the change bills at the old rate,
-usage after bills at the new one. Roll up the old window before switching the
-rate if you want a clean cutover. See [Usage billing](/usage/usage-billing).
+item, `Defer` included: the price swaps at once and the change is rate-forward.
+Usage recorded before the change stays on the old plan's dimension and bills at
+the old rate when the window rolls up; usage after bills at the new one. See
+[Usage billing](/usage/usage-billing).
 
 See also: [Build a web hosting company's billing](/recipes/web-hosting-company)
 walks an upgrade and a downgrade through to invoicing.

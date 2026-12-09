@@ -293,8 +293,10 @@ renewal bills Pro in full.
 
 ## Downgrade Pro to Starter (defer or discard)
 
-A downgrade never moves money mid-cycle. It only differs on *when* the cheaper
-plan takes effect.
+`Defer` and `Discard` move no money mid-cycle and differ only on *when* the
+cheaper plan takes effect. `Credit` and `Refund` swap at once and give back the
+unused Pro value less what Starter costs for the rest of the cycle, see
+[Downgrades](/usage/plan-changes#downgrades).
 
 ```php
 use Meteric\Enums\DowngradePolicy;
