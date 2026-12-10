@@ -59,7 +59,7 @@ use Meteric\Models\Payment;
  * @method static list<\Meteric\Charges\UnusedCharge> unusedCharges(\Meteric\Models\SubscriptionItem $item, ?\Carbon\CarbonImmutable $at = null)
  * @method static \Meteric\Subscriptions\TermSwitchPreview previewTermSwitch(\Meteric\Models\SubscriptionItem $item, \Meteric\Models\Price $newPrice, ?\Carbon\CarbonImmutable $at = null, ?\Meteric\Enums\DiscountsOnSwitch $discounts = null)
  * @method static \Meteric\Models\SubscriptionItem cancelPendingChange(\Meteric\Models\SubscriptionItem $item)
- * @method static \Meteric\Models\SubscriptionItem changePlan(\Meteric\Models\SubscriptionItem $item, \Meteric\Models\Price $newPrice, ?\Meteric\Enums\DowngradePolicy $downgrade = null, ?\Meteric\Enums\UpgradePolicy $upgrade = null, ?\Carbon\CarbonImmutable $at = null, ?\Meteric\Enums\DiscountsOnSwitch $discounts = null)
+ * @method static \Meteric\Models\SubscriptionItem changePlan(\Meteric\Models\SubscriptionItem $item, \Meteric\Models\Price $newPrice, ?\Meteric\Enums\DowngradePolicy $downgrade = null, ?\Meteric\Enums\UpgradePolicy $upgrade = null, ?\Carbon\CarbonImmutable $at = null, ?\Meteric\Enums\DiscountsOnSwitch $discounts = null, bool $recommit = false)
  * @method static \Meteric\Models\Subscription cancel(\Meteric\Models\Subscription $sub, \Carbon\CarbonImmutable|string $at = 'period_end', ?\Carbon\CarbonImmutable $when = null, array $meta = [])
  * @method static array cancellationOptions(\Meteric\Models\Subscription $sub, int $count = 3)
  * @method static ?\Carbon\CarbonImmutable committedUntil(\Meteric\Models\Subscription $sub)

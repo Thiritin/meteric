@@ -456,3 +456,24 @@ cycle switch moves it.
 The comparison is the recurring amount alone. A price's `setup_fee_minor` is not
 in it, and does not need to be: no plan-change settlement raises a setup charge,
 so a one-off never enters the transaction the guard is protecting.
+
+**A recommitment starts a new term.** `changePlan(..., recommit: true)` makes a
+deferred change replace the item's term with the new price's: when the change
+lands at the renewal, `minimum_term_periods` becomes the new price's
+`minimumTerm()` and `committed_until` its `minimumTermEnd()` counted from that
+boundary. Until then the old price and the old commitment stand, and
+`cancelPendingChange()` withdraws it like any deferred change. Use it where a
+customer picks a contract by its length, so taking the longer contract's price
+is a new agreement to its term.
+
+```php
+// On a 6 month term, move to the 12 month price at the next renewal.
+Meteric::changePlan($item, $twelveMonths, DowngradePolicy::Defer, UpgradePolicy::Defer, recommit: true);
+```
+
+It needs a deferred change and throws `InvalidArgumentException` otherwise,
+since a term counted from a renewal cannot start on a change that applies now.
+The cheaper-plan guard lets a recommitment through only when the new term, from
+the next renewal, ends no earlier than `committed_until`; a shorter one is still
+refused with `WithinMinimumTerm`. The default is `false`, which leaves the term
+untouched as described above.

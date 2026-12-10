@@ -236,7 +236,7 @@ final class SubscriptionManager
             if ($lapsed && $cancelAt !== null && $cancelAt <= $at) {
                 break;
             }
-            $this->applyPendingChange($item);
+            $this->applyPendingChange($item, $lapsed ? $at : $item->current_period->end);
             $next = $item->price->recurrence()->period($lapsed ? $at : $item->current_period->end);
 
             // A cancellation inside the next period bills it only up to the cancel date.
@@ -255,8 +255,8 @@ final class SubscriptionManager
         return $created;
     }
 
-    /** A plan change scheduled for period end is applied at the boundary. */
-    private function applyPendingChange(SubscriptionItem $item): void
+    /** A plan change scheduled for period end is applied at the boundary $start, where the new price's first period opens. */
+    private function applyPendingChange(SubscriptionItem $item, CarbonImmutable $start): void
     {
         $change = $item->pending_change;
         if (! $change || empty($change['price_id'])) {
@@ -266,11 +266,17 @@ final class SubscriptionManager
         // A deferred change landing: the item moves onto another price, so a
         // bespoke amount set against the old one goes with it. See
         // `SubscriptionItem::getPriceAttribute()`.
+        $price = Models::query(Price::class)->findOrFail($change['price_id']);
         $item->forceFill([
-            'price_id' => $change['price_id'],
-            'product_id' => Models::query(Price::class)->findOrFail($change['price_id'])->product_id,
+            'price_id' => $price->id,
+            'product_id' => $price->product_id,
             'price_override_id' => null,
             'pending_change' => null,
+            // A recommitment replaces the term agreed at signup with the new price's, counted from here.
+            ...(($change['recommit'] ?? false) ? [
+                'minimum_term_periods' => $price->minimumTerm() ?: null,
+                'committed_until' => $price->minimumTermEnd($start),
+            ] : []),
         ])->save();
         $item->load('price');
 
@@ -304,15 +310,24 @@ final class SubscriptionManager
      * it happens in. An immediate change drops a deferred one still queued.
      * $discounts End on a deferred term switch cancels the item's discounts
      * when the change lands, so the new term opens without them.
+     * $recommit replaces the item's minimum term with the new price's, counted
+     * from the renewal the change lands at. It needs a deferred change, and it
+     * lets a cheaper plan inside the term through when the new term ends no
+     * earlier than the current one.
      */
-    public function changePlan(SubscriptionItem $item, Price $newPrice, ?DowngradePolicy $downgrade = null, ?UpgradePolicy $upgrade = null, ?CarbonImmutable $at = null, ?DiscountsOnSwitch $discounts = null): SubscriptionItem
+    public function changePlan(SubscriptionItem $item, Price $newPrice, ?DowngradePolicy $downgrade = null, ?UpgradePolicy $upgrade = null, ?CarbonImmutable $at = null, ?DiscountsOnSwitch $discounts = null, bool $recommit = false): SubscriptionItem
     {
         $at ??= $this->clock->now();
 
         $otherCycle = $item->price->isRecurring() && $newPrice->isRecurring() && ! $item->price->recurrence()->equals($newPrice->recurrence());
+        $defers = $this->defers($item, $newPrice, $downgrade, $upgrade);
 
-        if ($otherCycle && ! $this->defers($item, $newPrice, $downgrade, $upgrade)) {
+        if ($otherCycle && ! $defers) {
             throw new \InvalidArgumentException("Price {$newPrice->id} bills on another cycle than item {$item->id}; switch the term with switchTerm().");
+        }
+
+        if ($recommit && (! $defers || (! $otherCycle && $item->billingMode() === BillingMode::InArrears))) {
+            throw new \InvalidArgumentException("A recommitment to price {$newPrice->id} starts at the renewal; defer the change.");
         }
 
         $item = $this->catchUp($item, $at);
@@ -354,7 +369,8 @@ final class SubscriptionManager
         // A cheaper plan inside the term settles part of the commitment away,
         // which is the cancellation the term forbids. A more expensive one and
         // an equal one both stand, and neither restarts the term.
-        if ($newFull->isLessThan($oldFull) && $item->committed_until !== null && $at->lessThan($item->committed_until)) {
+        if ($newFull->isLessThan($oldFull) && $item->committed_until !== null && $at->lessThan($item->committed_until)
+            && ! ($recommit && $this->recommitsPast($item, $newPrice))) {
             throw new WithinMinimumTerm(
                 "Item {$item->id} is committed to {$item->committed_until->toDateString()}; a cheaper plan cannot be taken before then.",
                 $item->committed_until,
@@ -362,19 +378,19 @@ final class SubscriptionManager
         }
 
         if ($otherCycle) {
-            return $this->deferChange($item, $newPrice, $discounts);
+            return $this->deferChange($item, $newPrice, $discounts, $recommit);
         }
 
         if ($newFull->isGreaterThan($oldFull)) {
             return match ($upgrade ?? UpgradePolicy::Prorate) {
-                UpgradePolicy::Defer => $this->deferChange($item, $newPrice),
+                UpgradePolicy::Defer => $this->deferChange($item, $newPrice, recommit: $recommit),
                 UpgradePolicy::Prorate => $this->prorateChange($item, $newPrice, $at),
                 UpgradePolicy::Discard => $this->switchNow($item, $newPrice),
             };
         }
 
         return match ($downgrade ?? $item->product?->downgradePolicy() ?? DowngradePolicy::Defer) {
-            DowngradePolicy::Defer => $this->deferChange($item, $newPrice),
+            DowngradePolicy::Defer => $this->deferChange($item, $newPrice, recommit: $recommit),
             DowngradePolicy::Refund => $this->refundDowngrade($item, $newPrice, $at),
             DowngradePolicy::Discard => $this->switchNow($item, $newPrice),
         };
@@ -428,15 +444,24 @@ final class SubscriptionManager
     }
 
     /** Queue the swap for the next renewal boundary; no money moves mid-cycle. */
-    private function deferChange(SubscriptionItem $item, Price $newPrice, ?DiscountsOnSwitch $discounts = null): SubscriptionItem
+    private function deferChange(SubscriptionItem $item, Price $newPrice, ?DiscountsOnSwitch $discounts = null, bool $recommit = false): SubscriptionItem
     {
         $item->forceFill(['pending_change' => [
             'price_id' => $newPrice->id,
             'apply_at' => $item->current_period?->end?->toIso8601String(),
             ...($discounts === DiscountsOnSwitch::End ? ['discounts' => $discounts->value] : []),
+            ...($recommit ? ['recommit' => true] : []),
         ]])->save();
 
         return $item;
+    }
+
+    /** Whether $newPrice's term, started at the next renewal, runs at least as long as the item's commitment. */
+    private function recommitsPast(SubscriptionItem $item, Price $newPrice): bool
+    {
+        $end = $item->current_period === null ? null : $newPrice->minimumTermEnd($item->current_period->end);
+
+        return $end !== null && $end->greaterThanOrEqualTo($item->committed_until);
     }
 
     /**

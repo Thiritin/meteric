@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Meteric\Enums\DowngradePolicy;
 use Meteric\Enums\SubscriptionState;
 use Meteric\Exceptions\WithinMinimumTerm;
 use Meteric\Facades\Meteric;
@@ -203,4 +204,56 @@ it('refuses a cheaper plan inside the term and allows a dearer one', function ()
 
     expect($item->fresh()->price_id)->toBe($dearer->id)
         ->and($item->fresh()->committed_until->toDateString())->toBe('2027-06-01');
+});
+
+it('starts the new price term at the renewal when a deferred change recommits', function () {
+    $product = minTermProduct();
+    $sub = minTermSub(minTermAccount(), minTermPrice($product, 2000, 6));
+    $item = $sub->items()->first();
+    $longer = minTermPrice($product, 1800, 12);
+
+    Meteric::changePlan($item, $longer, DowngradePolicy::Defer, at: CarbonImmutable::parse('2026-06-10Z'), recommit: true);
+
+    expect($item->fresh()->pending_change['recommit'])->toBeTrue()
+        ->and($item->fresh()->minimum_term_periods)->toBe(6)
+        ->and($item->fresh()->committed_until->toDateString())->toBe('2026-12-01');
+
+    Meteric::renew($sub->fresh(), CarbonImmutable::parse('2026-07-01Z'));
+
+    expect($item->fresh()->price_id)->toBe($longer->id)
+        ->and($item->fresh()->minimum_term_periods)->toBe(12)
+        ->and($item->fresh()->committed_until->toDateString())->toBe('2027-07-01');
+});
+
+it('keeps the commitment when a deferred change does not recommit', function () {
+    $product = minTermProduct();
+    $sub = minTermSub(minTermAccount(), minTermPrice($product, 2000));
+    $item = $sub->items()->first();
+    $longer = minTermPrice($product, 1800, 12);
+
+    Meteric::changePlan($item, $longer, DowngradePolicy::Defer);
+    Meteric::renew($sub->fresh(), CarbonImmutable::parse('2026-07-01Z'));
+
+    expect($item->fresh()->price_id)->toBe($longer->id)
+        ->and($item->fresh()->minimum_term_periods)->toBeNull()
+        ->and($item->fresh()->committed_until)->toBeNull();
+});
+
+it('refuses a recommitment that would end before the current term', function () {
+    $product = minTermProduct();
+    $sub = minTermSub(minTermAccount(), minTermPrice($product, 2000, 12));
+    $item = $sub->items()->first();
+
+    expect(fn () => Meteric::changePlan($item, minTermPrice($product, 1800, 3), DowngradePolicy::Defer, recommit: true))
+        ->toThrow(WithinMinimumTerm::class);
+});
+
+it('refuses a recommitment on a change that applies now', function () {
+    $product = minTermProduct();
+    $sub = minTermSub(minTermAccount(), minTermPrice($product, 2000, 6));
+    $item = $sub->items()->first();
+
+    expect(fn () => Meteric::changePlan($item, minTermPrice($product, 2400, 12), recommit: true))
+        ->toThrow(InvalidArgumentException::class);
+    expect($item->fresh()->pending_change)->toBeNull();
 });

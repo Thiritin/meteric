@@ -133,6 +133,11 @@ $item->pending_change;     // ['price_id' => ..., 'apply_at' => ...]
 `Meteric::cancelPendingChange($item)` drops it, and the renewal bills the price the
 item is on. Nothing was charged when the change was queued, so nothing is reversed.
 
+A deferred change can also start the new price's minimum term at the renewal it
+lands at: pass `recommit: true`. See
+[minimum term](/usage/subscriptions#minimum-term) for the guard it passes and the
+refusal on a change that applies now.
+
 ## Term changes
 
 `changePlan()` prorates inside the period it is in and leaves the term alone, so

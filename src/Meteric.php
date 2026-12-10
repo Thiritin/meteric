@@ -497,10 +497,10 @@ final class Meteric
         return app(SubscriptionManager::class)->cancelPendingChange($item);
     }
 
-    /** Switch an item's plan. Upgrade → prorated charge now; downgrade → defer or discard. $discounts is read by a deferred change onto another cycle. */
-    public function changePlan(SubscriptionItem $item, Price $newPrice, ?DowngradePolicy $downgrade = null, ?UpgradePolicy $upgrade = null, ?CarbonImmutable $at = null, ?DiscountsOnSwitch $discounts = null): SubscriptionItem
+    /** Switch an item's plan. Upgrade → prorated charge now; downgrade → defer or discard. $discounts is read by a deferred change onto another cycle; $recommit makes a deferred change start the new price's minimum term. */
+    public function changePlan(SubscriptionItem $item, Price $newPrice, ?DowngradePolicy $downgrade = null, ?UpgradePolicy $upgrade = null, ?CarbonImmutable $at = null, ?DiscountsOnSwitch $discounts = null, bool $recommit = false): SubscriptionItem
     {
-        return app(SubscriptionManager::class)->changePlan($item, $newPrice, $downgrade, $upgrade, $at, $discounts);
+        return app(SubscriptionManager::class)->changePlan($item, $newPrice, $downgrade, $upgrade, $at, $discounts, $recommit);
     }
 
     /**
