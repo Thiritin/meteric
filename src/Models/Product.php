@@ -113,6 +113,11 @@ class Product extends MetericModel
      * The current price for a currency and purpose. Pass an interval to pick
      * one term when a product carries several (monthly and yearly, say); without
      * it the newest current price wins whatever its term.
+     *
+     * Two terms can share an interval and differ only in minimum term. This
+     * lookup cannot tell them apart, so it returns the newest row, then the one
+     * with the lowest own `minimum_term_periods` (unset first), then the lowest
+     * id. Use `terms()` to offer each of them.
      */
     public function priceFor(string $currency, PricePurpose $purpose = PricePurpose::Recurring, ?Interval $interval = null, ?int $intervalCount = null): ?Price
     {
@@ -121,6 +126,8 @@ class Product extends MetericModel
                 ->where('interval', $interval?->value)
                 ->where('interval_count', $intervalCount ?? 1))
             ->latest('valid_from')
+            ->orderByRaw('minimum_term_periods asc nulls first')
+            ->orderBy('id')
             ->first();
     }
 
@@ -155,7 +162,9 @@ class Product extends MetericModel
 
     /**
      * The terms this product is sold on in a currency: one current recurring
-     * price per interval, shortest term first.
+     * price per interval, interval count and effective minimum term, shortest
+     * period first, then shortest minimum term. Where two current rows describe
+     * the same term the newer one wins.
      *
      * @return Collection<int, Price>
      */
@@ -168,8 +177,9 @@ class Product extends MetericModel
             ->whereNotNull('interval_count')
             ->orderByDesc('valid_from')
             ->get()
-            ->unique(fn (Price $p): string => $p->interval?->value.':'.$p->interval_count)
-            ->sortBy(fn (Price $p): int => $p->recurrence()->nextEnd($epoch)->getTimestamp())
+            ->each(fn (Price $p) => $p->setRelation('product', $this))
+            ->unique(fn (Price $p): string => $p->interval?->value.':'.$p->interval_count.':'.$p->minimumTerm())
+            ->sortBy(fn (Price $p): array => [$p->recurrence()->nextEnd($epoch)->getTimestamp(), $p->minimumTerm()])
             ->values();
     }
 
@@ -181,7 +191,7 @@ class Product extends MetericModel
     public function termCatalog(string $currency, float $qty = 1, PricePurpose $purpose = PricePurpose::Recurring): array
     {
         return $this->terms($currency, $purpose)
-            ->map(fn (Price $p): array => $p->toDisplay($qty))
+            ->map(fn (Price $p): array => [...$p->toDisplay($qty), 'minimum_term' => $p->minimumTerm()])
             ->all();
     }
 

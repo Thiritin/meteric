@@ -189,22 +189,31 @@ $yearly = $product->priceFor('EUR', PricePurpose::Recurring, Interval::Year);
 ```
 
 `terms($currency)` lists the current recurring prices, one per term, shortest
-first. `termCatalog($currency, $qty)` renders the same list as JSON-ready rows
-for a term picker, each priced at `$qty`:
+first. A term is a billing interval, an interval count and an effective minimum
+term (`Price::minimumTerm()`), so a product can sell monthly billing with a
+6 month and a 12 month commitment as two terms. They sort by period length,
+then by minimum term. Where two current rows describe the same term, the newer
+`valid_from` wins. `priceFor()` with an interval returns one row for that
+interval; when several share it, it takes the newest, then the lowest own
+`minimum_term_periods` (unset first).
+
+`termCatalog($currency, $qty)` renders the same list as JSON-ready rows for a
+term picker, each priced at `$qty`:
 
 ```php
 $product->termCatalog('EUR');
 // [
 //   ['price_id' => …, 'interval' => 'month', 'interval_count' => 1,
 //    'amount_minor' => 1000, 'amount' => '10.00', 'currency' => 'EUR',
-//    'setup_fee_minor' => 2500, 'pricing_model' => 'fixed', …],
+//    'setup_fee_minor' => 2500, 'pricing_model' => 'fixed', 'minimum_term' => 12, …],
 //   ['price_id' => …, 'interval' => 'year', 'interval_count' => 1, …],
 // ]
 ```
 
 Each row is `Price::toDisplay($qty)`: the price at the quantity plus the raw
 pricing knobs (`unit_rate`, `percent`, `included_qty`, `block_size`, `tiers`),
-so a client can recompute as the quantity changes.
+so a client can recompute as the quantity changes, plus `minimum_term`, the
+effective commitment in periods, which tells two terms on one interval apart.
 
 ### Setup fee
 

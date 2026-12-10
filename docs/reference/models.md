@@ -15,8 +15,8 @@ helper methods you actually call.
 - **Config:** the keys the package reads are validated on write. `config['downgrade']` must be a valid `DowngradePolicy` value, and `config['cancel_notice_days']` and `config['minimum_term_periods']` non-negative integers, or the assignment throws `InvalidArgumentException`. Other keys (your own host settings) pass through untouched.
 - **Helpers:**
   - `priceFor(string $currency, PricePurpose $purpose = Recurring, ?Interval $interval = null, ?int $intervalCount = null): ?Price`: latest open price for a currency and purpose, narrowed to one term when an interval is given.
-  - `terms(string $currency, PricePurpose $purpose = Recurring): Collection<Price>`: the current recurring prices, one per term, shortest first.
-  - `termCatalog(string $currency, float $qty = 1, PricePurpose $purpose = Recurring): array`: the terms as JSON-ready rows (`Price::toDisplay`). See [Terms](/usage/products-and-prices#terms).
+  - `terms(string $currency, PricePurpose $purpose = Recurring): Collection<Price>`: the current recurring prices, one per interval, interval count and effective minimum term, shortest period first, then shortest minimum term.
+  - `termCatalog(string $currency, float $qty = 1, PricePurpose $purpose = Recurring): array`: the terms as JSON-ready rows (`Price::toDisplay` plus `minimum_term`). See [Terms](/usage/products-and-prices#terms).
   - `addonCatalog(Price $term, float $qty = 1): array`: the bookable addons priced on `$term` as JSON-ready rows. See [Addon catalog](/usage/addons-and-options#addon-catalog).
   - `optionCatalog(float $qty = 1): array`: the configurable-option catalog as JSON-ready rows, values priced at `$qty`. See [Displaying options in a form](/usage/addons-and-options#displaying-options-in-a-form).
   - `isMetered(): bool`: true for `metered` / `hourly`.

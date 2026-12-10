@@ -85,3 +85,35 @@ it('sorts terms by calendar length, not by interval name', function () {
     expect($product->terms('EUR')->map(fn (Price $p) => $p->interval_count.' '.$p->interval->value)->all())
         ->toBe(['2 week', '30 day', '1 month']);
 });
+
+it('lists one term per minimum term on a shared interval', function () {
+    $product = termProduct();
+    $product->update(['config' => ['minimum_term_periods' => 12]]);
+    $twelve = termPrice($product, 'month', 1, 1000);
+    $six = termPrice($product, 'month', 1, 1200, ['minimum_term_periods' => 6]);
+    termPrice($product, 'year', 1, 10000);
+
+    $terms = $product->terms('EUR');
+    $catalog = $product->termCatalog('EUR');
+
+    expect($terms->pluck('id')->all())->toBe([$six->id, $twelve->id, $terms[2]->id])
+        ->and($terms[2]->interval)->toBe(Interval::Year)
+        ->and(array_column($catalog, 'minimum_term'))->toBe([6, 12, 12]);
+});
+
+it('treats an inherited and an equal explicit minimum term as one term', function () {
+    $product = termProduct();
+    $product->update(['config' => ['minimum_term_periods' => 12]]);
+    termPrice($product, 'month', 1, 1000, ['valid_from' => '2026-01-01']);
+    $newer = termPrice($product, 'month', 1, 1100, ['valid_from' => '2026-02-01', 'minimum_term_periods' => 12]);
+
+    expect($product->terms('EUR')->pluck('id')->all())->toBe([$newer->id]);
+});
+
+it('picks one row deterministically when terms share an interval', function () {
+    $product = termProduct();
+    termPrice($product, 'month', 1, 1000, ['valid_from' => '2026-01-01', 'minimum_term_periods' => 12]);
+    $six = termPrice($product, 'month', 1, 1200, ['valid_from' => '2026-01-01', 'minimum_term_periods' => 6]);
+
+    expect($product->priceFor('EUR', PricePurpose::Recurring, Interval::Month)->id)->toBe($six->id);
+});
