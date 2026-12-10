@@ -10,6 +10,8 @@ use Meteric\Support\Models;
 
 /**
  * @property string $id
+ * @property string $product_id
+ * @property string $price_id
  * @property float $quantity
  * @property ItemState $state
  * @property ?string $group_key

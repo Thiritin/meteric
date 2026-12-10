@@ -21,7 +21,9 @@ price. Like options, an active addon then recurs: every renewal bills it again
 for the new period through the same price engine (tiers included).
 
 Like an option, an addon's amount is scaled to the item's term: a monthly 3.00
-addon on a yearly item bills 36.00 a year, so a term switch keeps its value. A
+addon on a yearly item bills 36.00 a year. A term change moves a catalog addon
+onto its `ProductAddon` price for the new term, see
+[term changes](/usage/plan-changes#addons-and-options-on-a-new-term). A
 relative addon is a share of the base and needs no scaling. Booking an addon
 mid-period prorates its own price, so book it on a price with the item's
 interval.
@@ -203,8 +205,9 @@ $value->priceFor($itemPrice);        // the yearly price on a yearly item, else 
 `setTermPrice()` replaces the term price the value had on the same interval and
 currency. `chooseOption()`, on a live item and on an order line, books the value
 at `priceFor()` of the item's price, so the `ItemOption` points at the term
-price and renews at it. An item that later switches term keeps the price it was
-booked at, scaled to the new term.
+price and renews at it. An item that later changes term moves the option to
+`priceFor()` the new price, see
+[term changes](/usage/plan-changes#addons-and-options-on-a-new-term).
 
 `Price::amountForTerm($qty, $term)` is `amountForQuantity($qty)` scaled to one
 period of `$term`; `Price::scaleToTerm($money, $term)` scales any amount, and

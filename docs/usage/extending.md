@@ -20,6 +20,7 @@ All live in `Meteric\Events`. Register listeners the normal Laravel way.
 | `InvoiceOverdue` | `meteric:mark-overdue` finds it past due | `Invoice` |
 | `SubscriptionPastDue` | an overdue invoice covers the subscription | `Subscription`, `Invoice` |
 | `SubscriptionRenewed` | a renewal accrued charges | `Subscription`, `Charge[]` |
+| `PlanChangeHeld` | a deferred plan change did not land at its renewal and stays pending | `SubscriptionItem`, `TermNotPriced` |
 | `SubscriptionPaused` | billing was suspended | `Subscription` |
 | `SubscriptionResumed` | billing resumed | `Subscription` |
 | `SubscriptionCancellationScheduled` | a future cancel was set (notice/confirmation) | `Subscription`, `CarbonImmutable $at`, `array $meta` |

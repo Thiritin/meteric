@@ -168,7 +168,7 @@ order:
    nothing unused. A fixed discount takes only the share of the period that ran,
    since the period ends early.
 3. **The new period is accrued whole** on the new term, `[at, at + term)`, with
-   its options, addons scaled to the term, and discounts. A prepaid period is
+   its options and addons at their prices for the term (see below), and discounts. A prepaid period is
    billed now; an in-arrears one is billed at its end by the renewal.
 
 A switch at the very start of a period has nothing to close: `closing` is null and
@@ -195,6 +195,35 @@ waits is a renewal rather than a switch. To change the term at the renewal, call
 `changePlan()` with `Defer`: the queued price lands at the boundary and the next
 period runs on its term. A cancellation at the period end leaves it unapplied, and
 `cancelPendingChange()` or any immediate change drops it.
+
+### Addons and options on a new term
+
+When the base price moves to another term, by `switchTerm()` or by a deferred
+`changePlan()` landing, the item's addons and options move with it and bill as
+an order of the new term would: a catalog addon on its `ProductAddon` price for
+the term, a catalog option on its value's `priceFor()` the new price, so its term
+price or else its base price scaled. A relative addon follows the base, and an
+addon or option booked off the catalog keeps its price, scaled to the term. A
+change on the same term leaves them as they are.
+
+When one of them has no price on the new term, `switchTerm()`,
+`previewTermSwitch()` and a deferred `changePlan()` throw
+`Meteric\Exceptions\TermNotPriced`, whose `unpriced()` lists their names, and
+nothing is written. If the price is gone by the time a deferred change lands,
+the change does not land: the item renews on its current price, keeps its
+`pending_change`, and the renewal dispatches `Meteric\Events\PlanChangeHeld`
+with the item and the exception. The next renewal tries again.
+
+```php
+try {
+    Meteric::changePlan($item, $yearlyPrice, upgrade: UpgradePolicy::Defer);
+} catch (TermNotPriced $e) {
+    $e->unpriced(); // ['Daily Backups']
+}
+```
+
+The closing window bills and credits addons and options at the prices they
+had, through the same settlement and unused value as the base.
 
 ```php
 Meteric::switchTerm($item, $yearlyPrice, downgrade: DowngradePolicy::Refund);

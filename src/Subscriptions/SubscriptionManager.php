@@ -27,6 +27,7 @@ use Meteric\Enums\LineKind;
 use Meteric\Enums\SubscriptionState;
 use Meteric\Enums\UpgradePolicy;
 use Meteric\Events\InvoiceOverdue;
+use Meteric\Events\PlanChangeHeld;
 use Meteric\Events\SubscriptionCanceled;
 use Meteric\Events\SubscriptionCancellationScheduled;
 use Meteric\Events\SubscriptionPastDue;
@@ -34,13 +35,18 @@ use Meteric\Events\SubscriptionPaused;
 use Meteric\Events\SubscriptionRenewed;
 use Meteric\Events\SubscriptionResumed;
 use Meteric\Exceptions\PeriodNotRebasable;
+use Meteric\Exceptions\TermNotPriced;
 use Meteric\Exceptions\TermNotSwitchable;
 use Meteric\Exceptions\WithinMinimumTerm;
+use Meteric\Models\Addon;
 use Meteric\Models\BillingPeriod;
 use Meteric\Models\Charge;
 use Meteric\Models\Discount;
 use Meteric\Models\Invoice;
+use Meteric\Models\ItemOption;
 use Meteric\Models\Price;
+use Meteric\Models\ProductAddon;
+use Meteric\Models\ProductOptionValue;
 use Meteric\Models\Subscription;
 use Meteric\Models\SubscriptionItem;
 use Meteric\Proration\Prorator;
@@ -267,6 +273,14 @@ final class SubscriptionManager
         // bespoke amount set against the old one goes with it. See
         // `SubscriptionItem::getPriceAttribute()`.
         $price = Models::query(Price::class)->findOrFail($change['price_id']);
+        try {
+            $extras = $this->extrasOnTerm($item, $price);
+        } catch (TermNotPriced $e) {
+            PlanChangeHeld::dispatch($item, $e);
+
+            return;
+        }
+
         $item->forceFill([
             'price_id' => $price->id,
             'product_id' => $price->product_id,
@@ -278,10 +292,96 @@ final class SubscriptionManager
                 'committed_until' => $price->minimumTermEnd($start),
             ] : []),
         ])->save();
+        $this->moveExtras($item, $extras);
         $item->load('price');
 
         if (($change['discounts'] ?? null) === DiscountsOnSwitch::End->value) {
             $this->endDiscounts($item);
+        }
+    }
+
+    /**
+     * The price each booked addon and option of $item bills on $term, resolved
+     * as an order of that term would: a catalog addon through its ProductAddon
+     * row, a catalog option through its value's term price and fallback. Empty
+     * when $term recurs as the item's price does. A relative addon follows the
+     * base, and an addon or option off the catalog keeps its price.
+     *
+     * @return array{addons: array<int|string, Price>, options: array<int|string, Price>}
+     *
+     * @throws TermNotPriced when one of them has no price on $term
+     */
+    private function extrasOnTerm(SubscriptionItem $item, Price $term): array
+    {
+        $extras = ['addons' => [], 'options' => []];
+        if (! $item->price->isRecurring() || ! $term->isRecurring() || $item->price->recurrence()->equals($term->recurrence())) {
+            return $extras;
+        }
+
+        $unpriced = [];
+        foreach ($item->addons()->where('state', ItemState::Active->value)->with(['price', 'product'])->get() as $addon) {
+            $row = Models::query(ProductAddon::class)->where('product_id', $term->product_id)->where('addon_product_id', $addon->product_id)->first();
+            if ($row === null || $addon->price->isRelative()) {
+                continue;
+            }
+            $price = $row->priceFor($term);
+            $price === null ? $unpriced[] = $addon->product->name : $extras['addons'][$addon->id] = $price;
+        }
+
+        foreach ($item->options()->whereNotNull('price_id')->get() as $option) {
+            $value = Models::query(ProductOptionValue::class)
+                ->where('value', $option->value)
+                ->whereHas('option', fn ($q) => $q->where('product_id', $term->product_id)->where('key', $option->key))
+                ->first();
+            if ($value === null) {
+                continue;
+            }
+            $price = $value->priceFor($term);
+            $price === null ? $unpriced[] = $option->label ?? $option->key : $extras['options'][$option->id] = $price;
+        }
+
+        if ($unpriced !== []) {
+            throw new TermNotPriced('No price on price '.$term->id."'s term for: ".implode(', ', $unpriced).'.', $unpriced);
+        }
+
+        return $extras;
+    }
+
+    /** @param  array{addons: array<int|string, Price>, options: array<int|string, Price>}  $extras */
+    private function moveExtras(SubscriptionItem $item, array $extras): void
+    {
+        foreach ($extras['addons'] as $id => $price) {
+            Models::query(Addon::class)->whereKey($id)->update(['price_id' => $price->id]);
+        }
+        foreach ($extras['options'] as $id => $price) {
+            Models::query(ItemOption::class)->whereKey($id)->update(['price_id' => $price->id]);
+        }
+        $item->unsetRelation('options');
+    }
+
+    /**
+     * $read's result with $extras in place, then rolled back.
+     *
+     * @template T
+     *
+     * @param  array{addons: array<int|string, Price>, options: array<int|string, Price>}  $extras
+     * @param  \Closure(): T  $read
+     * @return T
+     */
+    private function onExtras(SubscriptionItem $item, array $extras, \Closure $read): mixed
+    {
+        if ($extras['addons'] === [] && $extras['options'] === []) {
+            return $read();
+        }
+
+        DB::beginTransaction();
+        try {
+            $this->moveExtras($item, $extras);
+
+            return $read();
+        } finally {
+            DB::rollBack();
+            $item->unsetRelation('options');
         }
     }
 
@@ -449,6 +549,8 @@ final class SubscriptionManager
     /** Queue the swap for the next renewal boundary; no money moves mid-cycle. */
     private function deferChange(SubscriptionItem $item, Price $newPrice, ?DiscountsOnSwitch $discounts = null, bool $recommit = false): SubscriptionItem
     {
+        $this->extrasOnTerm($item, $newPrice);
+
         $item->forceFill(['pending_change' => [
             'price_id' => $newPrice->id,
             'apply_at' => $item->current_period?->end?->toIso8601String(),
@@ -942,9 +1044,10 @@ final class SubscriptionManager
         }
         $item = $this->catchUp($item, $at);
         $preview = $this->previewTermSwitch($item, $newPrice, $at, $discounts);
+        $extras = $this->extrasOnTerm($item, $newPrice);
         $oldName = $item->price->product->name ?? 'plan';
 
-        return DB::transaction(function () use ($item, $newPrice, $at, $preview, $oldName, $downgrade, $discounts): SubscriptionItem {
+        return DB::transaction(function () use ($item, $newPrice, $at, $preview, $extras, $oldName, $downgrade, $discounts): SubscriptionItem {
             if ($preview->closing !== null) {
                 $this->usage->rollup($item, $preview->closing);
             }
@@ -970,6 +1073,7 @@ final class SubscriptionManager
                 'price_override_id' => null,
                 'pending_change' => null,
             ])->save();
+            $this->moveExtras($item, $extras);
             $item->refresh()->load('price');
 
             $this->accruer->accrue($item, new BillingPlan(
@@ -1039,7 +1143,8 @@ final class SubscriptionManager
 
         // A prepaid period renewed just now holds no invoice yet, so nothing of it is returned.
         $unused = $caughtUp ? $zero : $this->refund->amount($item, $this->unusedValue($item, $at));
-        $recurring = $this->accruer->windowLines($item, $newPrice, $newPrice->amountFor((float) $item->quantity), $opening, $opening, null, $spent, $discounts !== DiscountsOnSwitch::End);
+        $extras = $this->extrasOnTerm($item, $newPrice);
+        $recurring = $this->onExtras($item, $extras, fn (): array => $this->accruer->windowLines($item, $newPrice, $newPrice->amountFor((float) $item->quantity), $opening, $opening, null, $spent, $discounts !== DiscountsOnSwitch::End));
         $billing = $item->billing_mode ?? $newPrice->billing_mode ?? BillingMode::InAdvance;
         $billing = $newPrice->pricing_model->isUsageBased() ? BillingMode::InAdvance : $billing;
 
