@@ -209,7 +209,8 @@ change on the same term leaves them as they are.
 When one of them has no price on the new term, `switchTerm()`,
 `previewTermSwitch()` and a deferred `changePlan()` throw
 `Meteric\Exceptions\TermNotPriced`, whose `unpriced()` lists their names, and
-nothing is written. If the price is gone by the time a deferred change lands,
+nothing is written. `Meteric::unpricedOnTerm($item, $newPrice)` returns the same
+names without changing anything, to leave such a term out of a choice. If the price is gone by the time a deferred change lands,
 the change does not land: the item renews on its current price, keeps its
 `pending_change`, and the renewal dispatches `Meteric\Events\PlanChangeHeld`
 with the item and the exception. The next renewal tries again.

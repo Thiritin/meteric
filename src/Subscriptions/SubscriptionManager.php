@@ -347,6 +347,18 @@ final class SubscriptionManager
         return $extras;
     }
 
+    /** @return list<string> names of the addons and options on $item without a price on $term's term */
+    public function unpricedOnTerm(SubscriptionItem $item, Price $term): array
+    {
+        try {
+            $this->extrasOnTerm($item, $term);
+
+            return [];
+        } catch (TermNotPriced $e) {
+            return $e->unpriced();
+        }
+    }
+
     /** @param  array{addons: array<int|string, Price>, options: array<int|string, Price>}  $extras */
     private function moveExtras(SubscriptionItem $item, array $extras): void
     {

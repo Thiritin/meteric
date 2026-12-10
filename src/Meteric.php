@@ -485,6 +485,17 @@ final class Meteric
         return app(UnusedCharges::class)->for($item, $at);
     }
 
+    /**
+     * Names of the addons and options on $item with no price on $newPrice's
+     * term: what a term change onto it would refuse with TermNotPriced.
+     *
+     * @return list<string>
+     */
+    public function unpricedOnTerm(SubscriptionItem $item, Price $newPrice): array
+    {
+        return app(SubscriptionManager::class)->unpricedOnTerm($item, $newPrice);
+    }
+
     /** What switchTerm() would write, without writing it. */
     public function previewTermSwitch(SubscriptionItem $item, Price $newPrice, ?CarbonImmutable $at = null, ?DiscountsOnSwitch $discounts = null): TermSwitchPreview
     {

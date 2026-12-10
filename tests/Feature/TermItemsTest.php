@@ -151,8 +151,10 @@ it('leaves addons and options on their prices when the plan changes on the same 
 it('refuses a term change while a booked addon has no price on the new term', function (string $how) {
     $catalog = tiCatalog();
     $item = tiItem($catalog, 'days', 'addon');
+    expect(Meteric::unpricedOnTerm($item, $catalog['base']['month']))->toBe([]);
     $catalog['addon']['month']->forceFill(['valid_to' => now()])->save();
     $at = CarbonImmutable::parse('2026-06-16T00:00:00Z');
+    expect(Meteric::unpricedOnTerm($item, $catalog['base']['month']))->toBe(['Backups']);
 
     $how === 'scheduled'
         ? Meteric::changePlan($item, $catalog['base']['month'], DowngradePolicy::Defer, UpgradePolicy::Defer, $at)
