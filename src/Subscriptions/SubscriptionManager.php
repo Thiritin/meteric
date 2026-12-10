@@ -302,7 +302,8 @@ final class SubscriptionManager
      *            discard: swap now, unused value forfeited. refund: swap now and
      *            issue a credit note for the unused value (a host listener moves the money).
      *
-     * In-arrears (usage/postpaid) items ignore the policies: a change is rate-forward.
+     * In-arrears (usage/postpaid) items ignore the policies: a change is rate-forward,
+     * unless it recommits, which always waits for the renewal.
      * A price on another cycle is taken only when the change waits: under Defer it
      * is queued and the renewal opens the next period on the new term, prepaid or
      * postpaid. Any other policy is refused, since that is switchTerm(). A renewal that
@@ -326,7 +327,7 @@ final class SubscriptionManager
             throw new \InvalidArgumentException("Price {$newPrice->id} bills on another cycle than item {$item->id}; switch the term with switchTerm().");
         }
 
-        if ($recommit && (! $defers || (! $otherCycle && $item->billingMode() === BillingMode::InArrears))) {
+        if ($recommit && ! $defers) {
             throw new \InvalidArgumentException("A recommitment to price {$newPrice->id} starts at the renewal; defer the change.");
         }
 
@@ -335,7 +336,9 @@ final class SubscriptionManager
         // Postpaid / usage items have no prepaid value to prorate, credit, or
         // refund. A change is rate-forward: swap the price, the rest of the cycle
         // bills at the new rate. Proration policies apply only to prepaid items.
-        if ($item->billingMode() === BillingMode::InArrears && ! $otherCycle) {
+        // A recommitment is the exception: a term counted from the renewal
+        // waits for it, so the change is queued as on a prepaid item.
+        if ($item->billingMode() === BillingMode::InArrears && ! $otherCycle && ! $recommit) {
             return DB::transaction(function () use ($item, $newPrice, $at): SubscriptionItem {
                 // The old price bills what it delivered; the new one runs on from $at.
                 $this->accruer->settle($item, $at, ChargeReason::Change);

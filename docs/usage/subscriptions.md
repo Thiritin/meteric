@@ -473,6 +473,8 @@ Meteric::changePlan($item, $twelveMonths, DowngradePolicy::Defer, UpgradePolicy:
 
 It needs a deferred change and throws `InvalidArgumentException` otherwise,
 since a term counted from a renewal cannot start on a change that applies now.
+On a postpaid item, whose plan changes are otherwise rate-forward, a
+recommitment is queued for the renewal like any deferred change.
 The cheaper-plan guard lets a recommitment through only when the new term, from
 the next renewal, ends no earlier than `committed_until`; a shorter one is still
 refused with `WithinMinimumTerm`. The default is `false`, which leaves the term

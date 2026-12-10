@@ -225,6 +225,27 @@ it('starts the new price term at the renewal when a deferred change recommits', 
         ->and($item->fresh()->committed_until->toDateString())->toBe('2027-07-01');
 });
 
+it('defers a recommitment on a postpaid item to the renewal', function () {
+    $product = minTermProduct();
+    $six = minTermPrice($product, 2000, 6);
+    $six->forceFill(['billing_mode' => 'in_arrears'])->save();
+    $longer = minTermPrice($product, 1800, 12);
+    $longer->forceFill(['billing_mode' => 'in_arrears'])->save();
+    $sub = minTermSub(minTermAccount(), $six);
+    $item = $sub->items()->first();
+
+    Meteric::changePlan($item, $longer, DowngradePolicy::Defer, at: CarbonImmutable::parse('2026-06-10Z'), recommit: true);
+
+    expect($item->fresh()->price_id)->toBe($six->id)
+        ->and($item->fresh()->pending_change['recommit'])->toBeTrue();
+
+    Meteric::renew($sub->fresh(), CarbonImmutable::parse('2026-07-01Z'));
+
+    expect($item->fresh()->price_id)->toBe($longer->id)
+        ->and($item->fresh()->minimum_term_periods)->toBe(12)
+        ->and($item->fresh()->committed_until->toDateString())->toBe('2027-07-01');
+});
+
 it('keeps the commitment when a deferred change does not recommit', function () {
     $product = minTermProduct();
     $sub = minTermSub(minTermAccount(), minTermPrice($product, 2000));
