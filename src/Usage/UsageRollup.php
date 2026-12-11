@@ -9,6 +9,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Meteric\Contracts\UsageGate;
 use Meteric\Enums\Aggregation;
 use Meteric\Enums\BillingMode;
 use Meteric\Enums\ChargeReason;
@@ -55,12 +56,17 @@ final class UsageRollup
 
     /**
      * Close a usage window for an item: aggregate unbilled records per dimension,
-     * bill the overage, and stamp the records as billed.
+     * bill the overage, and stamp the records as billed. An item the UsageGate
+     * refuses is not billed and its records stay unbilled.
      *
      * @return list<Charge>
      */
     public function rollup(SubscriptionItem $item, Period $period): array
     {
+        if (! $this->bills($item)) {
+            return [];
+        }
+
         $created = [];
 
         return DB::transaction(function () use ($item, $period, &$created): array {
@@ -225,6 +231,12 @@ final class UsageRollup
         }
 
         return $rated;
+    }
+
+    /** Whether the bound UsageGate lets the item's usage be charged. */
+    public function bills(SubscriptionItem $item): bool
+    {
+        return ! app()->bound(UsageGate::class) || app(UsageGate::class)->billsUsage($item);
     }
 
     private function dimension(SubscriptionItem $item, string $key): MeterDimension

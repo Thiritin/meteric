@@ -1204,12 +1204,17 @@ final class SubscriptionManager
     }
 
     /**
-     * The item's metered usage in $period, rated but not billed, one entry per dimension.
+     * The item's metered usage in $period, rated but not billed, one entry per
+     * dimension. None for an item whose usage the UsageGate does not bill.
      *
      * @return list<array{dimension:string,used:float,unit:?string,amount_minor:int}>
      */
     private function rateUsage(SubscriptionItem $item, Period $period): array
     {
+        if (! $this->usage->bills($item)) {
+            return [];
+        }
+
         return array_map(fn (array $rated): array => [
             'dimension' => $rated['dimension']->key,
             'used' => (float) $rated['used'],

@@ -201,6 +201,30 @@ is billed. Every record ends up attached to the charge that billed it, and a
 retry of the same call bills nothing. A canceled item bills its late usage the
 same way.
 
+### Items whose usage is not billed
+
+A host that bills usage on some items only binds `Meteric\Contracts\UsageGate`
+in its own provider. For an item the gate refuses, no path raises a usage
+charge: `rollupUsage()`, the tick, an immediate cancel, a term switch and the
+catch-up renewal before a change all skip it, and a term switch preview shows
+no usage lines. Its usage is still recorded, and `UsageRollup::rate()` still
+reads what was used and what it would cost. The records stay unbilled, so a
+later rollup of the same window bills them if the gate allows the item by then.
+
+```php
+use Meteric\Contracts\UsageGate;
+use Meteric\Models\SubscriptionItem;
+
+$this->app->bind(UsageGate::class, fn () => new class implements UsageGate {
+    public function billsUsage(SubscriptionItem $item): bool
+    {
+        return ! ($item->metadata['usage_included'] ?? false);
+    }
+});
+```
+
+Nothing bound bills every item's usage.
+
 ## Scheduling
 
 Meteric does not collect metrics or run a clock of its own. You own the schedule.
