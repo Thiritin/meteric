@@ -78,6 +78,16 @@ gives the term back, since the period it discounted is written off. A refund
 under `DowngradePolicy::Refund` is reduced in the share the period was
 discounted, so it never returns more than was collected.
 
+To show or collect a change before it is made, ask for the lines it will bill:
+
+```php
+app(ChargeAccruer::class)->changeLines($item, [$upgrade, $addon]); // [['amount' => Money, 'discount' => ?Discount], ...], net
+```
+
+Pass the prorated amounts in the order they are booked. Each comes back followed
+by what every running discount takes off it, the same calculation the change is
+billed with. Nothing is written. Tax each line alone, as the invoice does.
+
 `Meteric::cancelDiscount($discount)` stops one before its terms are spent.
 Periods already billed stay as billed.
 

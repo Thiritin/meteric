@@ -2,12 +2,15 @@
 
 declare(strict_types=1);
 
+use Brick\Money\Money;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Meteric\Charges\ChargeAccruer;
 use Meteric\Enums\BillingMode;
 use Meteric\Enums\DiscountState;
 use Meteric\Enums\DiscountTarget;
 use Meteric\Enums\LineKind;
 use Meteric\Facades\Meteric;
+use Meteric\Models\Charge;
 use Meteric\Models\Discount;
 use Meteric\Models\Invoice;
 use Meteric\Pricing\DiscountSpec;
@@ -198,6 +201,66 @@ it('takes the running discount off an addon booked mid-period', function () {
 
     expect(dsScenarioLines($invoice))->toBe([['Backup slot', 'addon', 500], ['HALF', 'discount', -250]])
         ->and($invoice->total_minor)->toBe(250);
+});
+
+// Upgrade 10.00, then a backup slot 5.00, both on Apr 16. April billed 20.00: after 50% off,
+// the fixed 13.00 took the 10.00 that was left, so the upgrade uses up its last 3.00.
+it('previews the lines a mid-period change bills', function (array $before, array $after, array $lines) {
+    Story::at('2026-03-01');
+    $acme = Story::acme();
+    $sub = Meteric::subscribe()->account($acme)->add(Story::plan('Server M', 2000))->create();
+    $item = $sub->items->first();
+    Meteric::invoicePending($acme);
+    foreach ($before as $spec) {
+        Meteric::applyDiscount($item, $spec);
+    }
+    Meteric::renew($sub->fresh(), Story::at('2026-04-01'));
+    Meteric::invoicePending($acme);
+    foreach ($after as $spec) {
+        Meteric::applyDiscount($item, $spec);
+    }
+
+    $item = $item->fresh();
+    $charges = Charge::count();
+    $at = Story::at('2026-04-16');
+    $preview = app(ChargeAccruer::class)->changeLines($item, [Money::ofMinor(1000, 'EUR'), Money::ofMinor(500, 'EUR')]);
+
+    expect(Charge::count())->toBe($charges);
+
+    Meteric::changePlan($item, Story::plan('Server L', 4000), at: $at);
+    Meteric::addAddon($item->fresh(), Story::plan('Backup slot', 1000, product: Story::product('Backup slot', attributes: ['type' => 'addon'])), at: $at);
+    $invoice = Meteric::invoicePending($acme);
+
+    expect(array_map(fn (array $l): int => $l['amount']->getMinorAmount()->toInt(), $preview))->toBe($lines)
+        ->and($invoice->lines()->pluck('amount_minor')->map(fn ($a) => (int) $a)->all())->toEqualCanonicalizing($lines)
+        ->and($invoice->lines()->where('kind', LineKind::Discount->value)->pluck('description')->all())
+        ->toEqualCanonicalizing(array_values(array_filter(array_map(fn (array $l): ?string => $l['discount']?->label, $preview))))
+        ->and($invoice->subtotal_minor)->toBe(array_sum($lines));
+})->with([
+    'no discount' => [[], [], [1000, 500]],
+    'one coupon' => [[DiscountSpec::percent('13', 'A')], [], [1000, -130, 500, -65]],
+    'stacked coupons' => [[DiscountSpec::percent('13', 'A'), DiscountSpec::percent('7', 'B')], [], [1000, -130, -61, 500, -65, -30]],
+    'last term running' => [[DiscountSpec::percent('13', 'A', terms: 1)], [], [1000, -130, 500, -65]],
+    'fixed, used up by the first charge' => [[DiscountSpec::percent('50', 'A'), DiscountSpec::fixed(1300, 'EUR', 'B')], [], [1000, -500, -300, 500, -250]],
+    'starts at the next renewal' => [[], [DiscountSpec::percent('13', 'A')], [1000, 500]],
+]);
+
+// The March renewal uses the one term up, so April and a change inside it bill in full.
+it('previews no discount once its terms are over', function () {
+    Story::at('2026-02-01');
+    $sub = Meteric::subscribe()->account(Story::acme())->add(Story::plan('Server M', 2000))->create();
+    Meteric::applyDiscount($sub->items->first(), DiscountSpec::percent('50', 'HALF', terms: 1));
+    Meteric::renew($sub->fresh(), Story::at('2026-03-01'));
+    $preview = fn (): array => array_map(
+        fn (array $l): int => $l['amount']->getMinorAmount()->toInt(),
+        app(ChargeAccruer::class)->changeLines($sub->items()->first(), [Money::ofMinor(1000, 'EUR')]),
+    );
+
+    expect($preview())->toBe([1000, -500]);
+
+    Meteric::renew($sub->fresh(), Story::at('2026-04-01'));
+
+    expect($preview())->toBe([1000]);
 });
 
 // Postpaid Server S 30.00 moved to Server M 60.00 on Apr 16 bills April in two parts:

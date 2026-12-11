@@ -548,6 +548,37 @@ final class ChargeAccruer
     }
 
     /**
+     * The net lines a change raising these charges now would put on the
+     * invoice: each charge, then what discountChange() takes off it. Writes
+     * nothing. Pass every charge of the change in one call and in order, so a
+     * fixed discount the first uses up is not taken off the next.
+     *
+     * A setup fee is not discounted inside a period and stays with the caller.
+     *
+     * @param  list<Money>  $charges
+     * @return list<array{amount:Money,discount:?Discount}>
+     */
+    public function changeLines(SubscriptionItem $item, array $charges): array
+    {
+        $period = $item->current_period;
+        $lines = $spent = $taken = [];
+
+        foreach ($charges as $charge) {
+            $lines[] = ['amount' => $charge, 'discount' => null];
+            $offs = $period === null ? [] : $this->discountOffs($item, $charge->getMinorAmount()->toInt(), $period, false, null, $spent, $taken);
+
+            foreach ($offs as ['discount' => $discount, 'off' => $off]) {
+                if ($off > 0) {
+                    $lines[] = ['amount' => Money::ofMinor(-$off, $charge->getCurrency()), 'discount' => $discount];
+                    $taken[$discount->id] = ($taken[$discount->id] ?? 0) + $off;
+                }
+            }
+        }
+
+        return $lines;
+    }
+
+    /**
      * Negative `discount` charges for the item's line discounts, one per
      * discount, in the item's own line group so the invoice nests them under
      * the thing they reduce and the period's tax falls with them.
@@ -605,12 +636,14 @@ final class ChargeAccruer
      * order, without writing. A discount that has not reduced $context yet
      * spends a term, counted in $spent, so a preview of several windows sees
      * the terms the earlier ones used. $allowance scales a fixed discount to
-     * the share of $context that runs when the period ends early.
+     * the share of $context that runs when the period ends early. $taken is
+     * what each discount took off in $context that no charge records yet.
      *
      * @param  array<string,int>  $spent
+     * @param  array<string,int>  $taken
      * @return list<array{discount:Discount,off:int,spends:bool}>
      */
-    private function discountOffs(SubscriptionItem $item, int $remaining, Period $context, bool $opens, ?\Closure $allowance, array &$spent): array
+    private function discountOffs(SubscriptionItem $item, int $remaining, Period $context, bool $opens, ?\Closure $allowance, array &$spent, array $taken = []): array
     {
         if ($remaining <= 0) {
             return [];
@@ -647,7 +680,7 @@ final class ChargeAccruer
             if ($discount->kind === DiscountKind::Fixed && ($applied || $allowance !== null)) {
                 $cap = Money::ofMinor((int) $discount->amount_minor, $currency);
                 $cap = $allowance === null ? $cap->getMinorAmount()->toInt() : $allowance($cap)->getMinorAmount()->toInt();
-                $off = min($off, max(0, $cap + ($applied ? (int) $prior->sum('amount_minor') : 0)));
+                $off = min($off, max(0, $cap + ($applied ? (int) $prior->sum('amount_minor') : 0) - ($taken[$discount->id] ?? 0)));
             }
 
             $offs[] = ['discount' => $discount, 'off' => $off, 'spends' => ! $applied];
