@@ -22,6 +22,7 @@ use Meteric\Enums\LineKind;
 use Meteric\Enums\UpgradePolicy;
 use Meteric\Exceptions\AccountNotTransferable;
 use Meteric\Exceptions\PaymentNotReversible;
+use Meteric\Exceptions\TermNotPriced;
 use Meteric\Invoicing\InvoiceManager;
 use Meteric\Invoicing\ManualLine;
 use Meteric\Models\Addon;
@@ -494,6 +495,23 @@ final class Meteric
     public function unpricedOnTerm(SubscriptionItem $item, Price $newPrice): array
     {
         return app(SubscriptionManager::class)->unpricedOnTerm($item, $newPrice);
+    }
+
+    /**
+     * $read's result with $item's addons and options priced on $newPrice's
+     * term, as a term change onto it would leave them. Nothing is kept, so a
+     * caller can quote a period on a term the item has not moved to yet.
+     *
+     * @template T
+     *
+     * @param  \Closure(): T  $read
+     * @return T
+     *
+     * @throws TermNotPriced when one of them has no price on that term
+     */
+    public function withExtrasOnTerm(SubscriptionItem $item, Price $newPrice, \Closure $read): mixed
+    {
+        return app(SubscriptionManager::class)->withExtrasOnTerm($item, $newPrice, $read);
     }
 
     /** What switchTerm() would write, without writing it. */

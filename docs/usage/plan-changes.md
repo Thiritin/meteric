@@ -223,6 +223,14 @@ try {
 }
 ```
 
+To quote a period on a term the item has not moved to, read it inside
+`Meteric::withExtrasOnTerm()`. The addons and options carry the prices the
+change would give them while the closure runs, and are put back afterwards:
+
+```php
+$net = Meteric::withExtrasOnTerm($item, $yearlyPrice, fn () => $accruer->gross($item, $yearlyPrice));
+```
+
 The closing window bills and credits addons and options at the prices they
 had, through the same settlement and unused value as the base.
 

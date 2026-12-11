@@ -359,6 +359,22 @@ final class SubscriptionManager
         }
     }
 
+    /**
+     * $read's result with $item's addons and options priced on $term's term,
+     * as a term change onto it would leave them, then rolled back.
+     *
+     * @template T
+     *
+     * @param  \Closure(): T  $read
+     * @return T
+     *
+     * @throws TermNotPriced when one of them has no price on $term
+     */
+    public function withExtrasOnTerm(SubscriptionItem $item, Price $term, \Closure $read): mixed
+    {
+        return $this->onExtras($item, $this->extrasOnTerm($item, $term), $read);
+    }
+
     /** @param  array{addons: array<int|string, Price>, options: array<int|string, Price>}  $extras */
     private function moveExtras(SubscriptionItem $item, array $extras): void
     {

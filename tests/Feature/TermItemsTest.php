@@ -5,6 +5,7 @@ declare(strict_types=1);
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Event;
+use Meteric\Charges\ChargeAccruer;
 use Meteric\Enums\DowngradePolicy;
 use Meteric\Enums\FirstPeriodPolicy;
 use Meteric\Enums\LineKind;
@@ -186,3 +187,16 @@ it('holds a scheduled change whose addon price is gone by the renewal', function
         ->and(tiOpening($boundary->toIso8601String()))->toBe(['base' => 3000, 'extra' => 400]);
     Event::assertDispatched(PlanChangeHeld::class, fn (PlanChangeHeld $e) => $e->item->is($item) && $e->reason->unpriced() === ['Backups']);
 });
+
+it('reads a period on another term at the prices the change will bill, and keeps nothing', function (string $from, string $to, string $extra, int $expected) {
+    $catalog = tiCatalog();
+    $item = tiItem($catalog, $from, $extra);
+    $price = $catalog['base'][$to];
+    $booked = fn () => $item->addons()->first()?->price_id ?? $item->options()->sole()->price_id;
+    $before = $booked();
+
+    $gross = Meteric::withExtrasOnTerm($item, $price, fn () => app(ChargeAccruer::class)->gross($item, $price));
+
+    expect($gross->getMinorAmount()->toInt())->toBe($price->amount_minor + $expected)
+        ->and($booked())->toBe($before);
+})->with('term changes');
