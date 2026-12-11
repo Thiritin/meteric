@@ -477,13 +477,29 @@ final class Meteric
     /**
      * The billed charges of an item (period, options, addons) whose window runs
      * past $at, each with its invoice line and the part of it after $at that no
-     * credit note has returned yet. Usage and discounts are not listed.
+     * credit note has returned and no Discard change has given up. Usage and
+     * discounts are not listed.
      *
      * @return list<UnusedCharge>
      */
     public function unusedCharges(SubscriptionItem $item, ?CarbonImmutable $at = null): array
     {
         return app(UnusedCharges::class)->for($item, $at);
+    }
+
+    /**
+     * What a change under Discard gives up of one origin of $item: the billed
+     * value after $at, in every window already invoiced, above what $now (the
+     * origin's new full-period amount, null for its removal) is worth there.
+     * $originType and $originId are a charge's: `subscription_item`, `addon`
+     * or `item_option` and that row's id.
+     */
+    public function forfeits(SubscriptionItem $item, string $originType, string $originId, ?Money $now = null, ?CarbonImmutable $at = null): Money
+    {
+        return Money::ofMinor(
+            array_sum(app(UnusedCharges::class)->beyond($item, $originType, $originId, $now, $at)),
+            $item->price->currency,
+        );
     }
 
     /**

@@ -308,8 +308,8 @@ not the next period ever gets bought.
 ## What is still unused
 
 `unusedCharges()` answers what an item has already been invoiced for time after
-an instant, so a host can return it as credit notes of its own while the change
-itself runs under `Discard`:
+an instant, so a host can return it as credit notes of its own. Issue them
+before the change runs under `Discard`, which gives up whatever is left:
 
 ```php
 foreach (Meteric::unusedCharges($item, now()) as $unused) {
@@ -332,9 +332,27 @@ option, an addon) whose window runs past the instant, with the part after it:
   upgrade billed on a second invoice is listed against that invoice.
 - What non-void credit notes already returned on the line is subtracted, so the
   same time is never listed twice.
+- What a change under `Discard` gave up (a smaller plan, a removed or reduced
+  option, addon or quantity) is subtracted. The change records it in the
+  charge's `metadata.discarded`, so no later credit returns it.
 - A charge with no line on a live invoice is not listed: nothing was billed yet.
 - Metered usage pays for what already happened and is never listed. Discounts
   are not listed either; how a discount share comes back is the host's rule.
+
+### What a Discard change gives up
+
+`forfeits()` answers that before the change runs. It covers every period already
+invoiced, so an item renewed ahead counts the paid periods after the running one
+too:
+
+```php
+Meteric::forfeits($item, 'subscription_item', $item->id, $newPrice->amountFor($item->quantity));
+Meteric::forfeits($item, 'addon', $addon->id);          // removed
+Meteric::forfeits($item, 'item_option', $option->id, $newPrice->amountForTerm($qty, $item->price));
+```
+
+The fourth argument is the new amount of one full period, net; leave it out for
+a removal. An addon in a group answers for the whole group.
 
 ## Hourly and metered plans
 

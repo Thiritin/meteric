@@ -13,6 +13,7 @@ use Meteric\Anchoring\BillingPlan;
 use Meteric\Anchoring\PeriodPlanner;
 use Meteric\Anchoring\PlannedPeriod;
 use Meteric\Charges\ChargeAccruer;
+use Meteric\Charges\UnusedCharges;
 use Meteric\Contracts\Clock;
 use Meteric\Contracts\TaxResolver;
 use Meteric\Enums\BillingMode;
@@ -64,6 +65,7 @@ final class SubscriptionManager
         private UsageRollup $usage,
         private UnusedRefund $refund,
         private PeriodPlanner $planner,
+        private UnusedCharges $unused,
     ) {}
 
     /**
@@ -516,14 +518,14 @@ final class SubscriptionManager
             return match ($upgrade ?? UpgradePolicy::Prorate) {
                 UpgradePolicy::Defer => $this->deferChange($item, $newPrice, recommit: $recommit),
                 UpgradePolicy::Prorate => $this->prorateChange($item, $newPrice, $at),
-                UpgradePolicy::Discard => $this->switchNow($item, $newPrice),
+                UpgradePolicy::Discard => $this->switchNow($item, $newPrice, $at),
             };
         }
 
         return match ($downgrade ?? $item->product?->downgradePolicy() ?? DowngradePolicy::Defer) {
             DowngradePolicy::Defer => $this->deferChange($item, $newPrice, recommit: $recommit),
             DowngradePolicy::Refund => $this->refundDowngrade($item, $newPrice, $at),
-            DowngradePolicy::Discard => $this->switchNow($item, $newPrice),
+            DowngradePolicy::Discard => $this->switchNow($item, $newPrice, $at),
         };
     }
 
@@ -625,13 +627,14 @@ final class SubscriptionManager
     }
 
     /**
-     * Swap the plan immediately and write nothing, in either direction:
+     * Swap the plan immediately and bill nothing, in either direction:
      * downwards the unused value is forfeited, upwards the better plan is free
      * until the next renewal bills it in full.
      */
-    private function switchNow(SubscriptionItem $item, Price $newPrice): SubscriptionItem
+    private function switchNow(SubscriptionItem $item, Price $newPrice, CarbonImmutable $at): SubscriptionItem
     {
-        return DB::transaction(function () use ($item, $newPrice): SubscriptionItem {
+        return DB::transaction(function () use ($item, $newPrice, $at): SubscriptionItem {
+            $this->unused->discard($item, 'subscription_item', $item->id, $newPrice->amountFor((float) $item->quantity), $at);
             $this->movePrice($item, $newPrice);
 
             return $item->refresh();

@@ -9,6 +9,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Meteric\Charges\ChargeAccruer;
+use Meteric\Charges\UnusedCharges;
 use Meteric\Contracts\Clock;
 use Meteric\Enums\ChargeReason;
 use Meteric\Enums\DowngradePolicy;
@@ -39,6 +40,7 @@ final class ItemManager
         private Prorator $prorator,
         private ChargeAccruer $accruer,
         private UnusedRefund $refund,
+        private UnusedCharges $unused,
     ) {}
 
     /**
@@ -64,6 +66,10 @@ final class ItemManager
                     if ($discard) {
                         $value = $this->prorate($item, $this->addonFull($item, $old->price, (float) $old->quantity), $at);
                         $replaced = $replaced === null ? $value : $replaced->plus($value);
+                        $this->unused->discard($item, 'addon', $old->id, $this->addonFull($item, $price, $qty), $at);
+                        $old->forceFill(['state' => ItemState::Canceled])->save();
+
+                        continue;
                     }
                     $this->removeAddon($old, $at, $downgrade);
                 }
@@ -131,6 +137,8 @@ final class ItemManager
         if ($this->policy($downgrade) === DowngradePolicy::Refund) {
             $this->refund->issue($item, $this->prorate($item, $this->addonFull($item, $price, (float) $addon->quantity), $at),
                 'Removed '.($price->product->name ?? 'addon'));
+        } else {
+            $this->unused->discard($item, 'addon', $addon->id, null, $at);
         }
 
         $addon->forceFill(['state' => ItemState::Canceled])->save();
@@ -163,6 +171,8 @@ final class ItemManager
                     $this->charge($item, 'addon', $addon->id, LineKind::Addon, $this->prorate($item, $delta, $at), $price->product->name ?? 'Addon', from: $at);
                 } elseif ($delta->isNegative() && $refund) {
                     $this->refund->issue($item, $this->prorate($item, $delta->abs(), $at), $price->product->name ?? 'Addon');
+                } elseif ($delta->isNegative()) {
+                    $this->unused->discard($item, 'addon', $addon->id, $price->amountForQuantity($qty), $at);
                 }
             }
 
@@ -226,6 +236,8 @@ final class ItemManager
                 $this->charge($item, 'item_option', $option->id, LineKind::Option, $this->prorate($item, $delta, $at), ucfirst($key), from: $at);
             } elseif ($delta?->isNegative() && $refund) {
                 $this->refund->issue($item, $this->prorate($item, $delta->abs(), $at), ucfirst($key));
+            } elseif ($delta?->isNegative()) {
+                $this->unused->discard($item, 'item_option', $option->id, $now, $at);
             }
 
             return $option;
@@ -253,6 +265,8 @@ final class ItemManager
 
             if ($refund && $was?->isPositive()) {
                 $this->refund->issue($item, $this->prorate($item, $was, $at), ucfirst($key));
+            } elseif (! $refund) {
+                $this->unused->discard($item, 'item_option', $option->id, null, $at);
             }
 
             $option->delete();
@@ -295,6 +309,8 @@ final class ItemManager
                 $this->charge($item, 'subscription_item', $item->id, LineKind::Prorated, $this->prorate($item, $delta, $at), 'Quantity change', from: $at);
             } elseif ($delta->isNegative() && $refund) {
                 $this->refund->issue($item, $this->prorate($item, $delta->abs(), $at), 'Quantity change');
+            } elseif ($delta->isNegative()) {
+                $this->unused->discard($item, 'subscription_item', $item->id, $item->price->amountFor($newQty), $at);
             }
 
             $item->forceFill(['quantity' => $newQty])->save();

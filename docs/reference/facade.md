@@ -40,9 +40,16 @@ price.
 #### `unusedCharges(SubscriptionItem $item, ?CarbonImmutable $at = null): list<UnusedCharge>`
 
 Each invoiced charge of the item (period, options, addons) whose window runs
-past `$at`, with the part after it that no credit note has returned yet. It
-reads only. See
+past `$at`, with the part after it that no credit note has returned and no
+`Discard` change has given up. It reads only. See
 [What is still unused](/usage/plan-changes#what-is-still-unused).
+
+#### `forfeits(SubscriptionItem $item, string $originType, string $originId, ?Money $now = null, ?CarbonImmutable $at = null): Money`
+
+What a reduction under `Discard` gives up, over every period already invoiced:
+the unused value of one origin above `$now`, its new full-period amount, or all
+of it when null. Writes nothing. See
+[What a Discard change gives up](/usage/plan-changes#what-a-discard-change-gives-up).
 
 #### `overridePrice(SubscriptionItem $item, int $amountMinor): SubscriptionItem`
 

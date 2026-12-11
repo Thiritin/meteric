@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Meteric\Charges;
 
 use Meteric\Enums\LineKind;
+use Meteric\Support\Period;
 
 /** One billed charge and the part of it that lies after an instant. */
 final class UnusedCharge
@@ -18,6 +19,7 @@ final class UnusedCharge
         public readonly LineKind $kind,
         public readonly int $billedMinor,
         public readonly int $unusedMinor,
+        public readonly Period $covers,
     ) {}
 
     /** @return array<string, mixed> */

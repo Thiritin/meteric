@@ -125,3 +125,50 @@ it('starts a mid-period addon or option charge at the change that raised it', fu
     expect($unused->pluck('billedMinor')->all())->toBe([2000, 2000])
         ->and($unused->pluck('unusedMinor')->all())->toBe([1000, 1000]);
 });
+
+it('forgets what a downgrade under Discard gave up', function () {
+    $item = ucItem(ucPrice(3000));
+    $at = CarbonImmutable::parse('2026-06-16T00:00:00Z');
+    $small = ucPrice(1000);
+
+    expect(Meteric::forfeits($item, 'subscription_item', $item->id, $small->amountFor(1), $at)->getMinorAmount()->toInt())->toBe(1000);
+
+    $item = Meteric::changePlan($item, $small, DowngradePolicy::Discard, at: $at);
+
+    expect(Meteric::unusedCharges($item, $at)[0]->unusedMinor)->toBe(500)
+        ->and(Meteric::unusedCharges($item, $at->addDays(5))[0]->unusedMinor)->toBe(333)
+        ->and(Meteric::forfeits($item, 'subscription_item', $item->id, null, $at)->getMinorAmount()->toInt())->toBe(500);
+});
+
+it('counts every period paid ahead', function () {
+    $item = ucItem(ucPrice(3000));
+    Meteric::renew($item->subscription, $item->current_period->end);
+    Meteric::invoicePending($item->subscription->account);
+
+    $at = CarbonImmutable::parse('2026-06-16T00:00:00Z');
+
+    // Half of June and all of July.
+    expect(Meteric::forfeits($item->refresh(), 'subscription_item', $item->id, ucPrice(1000)->amountFor(1), $at)->getMinorAmount()->toInt())
+        ->toBe(1000 + 2000);
+});
+
+it('leaves nothing of an option or addon removed under Discard', function () {
+    $item = ucItem(ucPrice(3000));
+    $start = CarbonImmutable::parse('2026-06-01T00:00:00Z');
+    $at = CarbonImmutable::parse('2026-06-16T00:00:00Z');
+
+    Meteric::setOption($item, 'ram', '2', 'quantity', qty: 2, price: ucPrice(600, 'option'), at: $start);
+    Meteric::addAddon($item, ucPrice(1200, 'addon'), 'backups', at: $start);
+    Meteric::invoicePending($item->subscription->account);
+
+    // A cheaper member keeps its own value on the charge of the one it replaces.
+    $weekly = Meteric::addAddon($item, ucPrice(400, 'addon'), 'backups', at: $at, downgrade: DowngradePolicy::Discard);
+    $left = fn (): array => collect(Meteric::unusedCharges($item->refresh(), $at))->pluck('unusedMinor', 'originType')->all();
+
+    expect($left())->toBe(['subscription_item' => 1500, 'item_option' => 600, 'addon' => 200]);
+
+    Meteric::removeAddon($weekly, $at, DowngradePolicy::Discard);
+    Meteric::removeOption($item, 'ram', $at, DowngradePolicy::Discard);
+
+    expect($left())->toBe(['subscription_item' => 1500]);
+});

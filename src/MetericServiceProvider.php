@@ -10,6 +10,7 @@ use Illuminate\Support\ServiceProvider;
 use Meteric\Anchoring\PeriodPlanner;
 use Meteric\Catalog\ConfigCatalogDefaults;
 use Meteric\Charges\ChargeAccruer;
+use Meteric\Charges\UnusedCharges;
 use Meteric\Console\MarkOverdueCommand;
 use Meteric\Console\RunBillingCommand;
 use Meteric\Console\VatSyncCommand;
@@ -119,6 +120,7 @@ final class MetericServiceProvider extends ServiceProvider
             usage: $app->make(UsageRollup::class),
             refund: $app->make(UnusedRefund::class),
             planner: $app->make(PeriodPlanner::class),
+            unused: $app->make(UnusedCharges::class),
         ));
 
         $this->app->singleton(ItemManager::class, fn ($app) => new ItemManager(
@@ -126,6 +128,7 @@ final class MetericServiceProvider extends ServiceProvider
             prorator: $app->make(Prorator::class),
             accruer: $app->make(ChargeAccruer::class),
             refund: $app->make(UnusedRefund::class),
+            unused: $app->make(UnusedCharges::class),
         ));
 
         // Fresh builder per subscribe (stateful).

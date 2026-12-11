@@ -57,6 +57,7 @@ use Meteric\Models\Payment;
  * @method static \Meteric\Subscriptions\RebasePreview previewRebase(\Meteric\Models\SubscriptionItem $item, \Carbon\CarbonImmutable $newEnd, ?\Carbon\CarbonImmutable $at = null)
  * @method static \Meteric\Models\SubscriptionItem switchTerm(\Meteric\Models\SubscriptionItem $item, \Meteric\Models\Price $newPrice, ?\Carbon\CarbonImmutable $at = null, ?\Meteric\Enums\DowngradePolicy $downgrade = null, ?\Meteric\Enums\DiscountsOnSwitch $discounts = null)
  * @method static list<\Meteric\Charges\UnusedCharge> unusedCharges(\Meteric\Models\SubscriptionItem $item, ?\Carbon\CarbonImmutable $at = null)
+ * @method static \Brick\Money\Money forfeits(\Meteric\Models\SubscriptionItem $item, string $originType, string $originId, ?\Brick\Money\Money $now = null, ?\Carbon\CarbonImmutable $at = null)
  * @method static list<string> unpricedOnTerm(\Meteric\Models\SubscriptionItem $item, \Meteric\Models\Price $newPrice)
  * @method static mixed withExtrasOnTerm(\Meteric\Models\SubscriptionItem $item, \Meteric\Models\Price $newPrice, \Closure $read)
  * @method static \Meteric\Subscriptions\TermSwitchPreview previewTermSwitch(\Meteric\Models\SubscriptionItem $item, \Meteric\Models\Price $newPrice, ?\Carbon\CarbonImmutable $at = null, ?\Meteric\Enums\DiscountsOnSwitch $discounts = null)
