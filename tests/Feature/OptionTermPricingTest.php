@@ -44,11 +44,27 @@ it('relates a price period to a term period', function () {
     expect($month->termRatio(otPrice($p, 1, 'year')))->toBe([12, 1])
         ->and($month->termRatio(otPrice($p, 1, 'month', 3)))->toBe([3, 1])
         ->and($month->termRatio(otPrice($p, 1, 'month')))->toBeNull()
-        ->and($month->termRatio(otPrice($p, 1, 'week')))->toBeNull()
         ->and($month->termRatio(null))->toBeNull()
         ->and(otPrice($p, 1200, 'year')->amountForTerm(1, $month)->getMinorAmount()->toInt())->toBe(100)
         ->and($month->amountForTerm(1, otPrice($p, 1, 'year'))->getMinorAmount()->toInt())->toBe(4284);
 });
+
+it('relates months to a term counted in days', function (string $own, int $count, string $interval, int $terms, int $minor) {
+    $p = otProduct()->id;
+
+    expect(otPrice($p, 120, $own, $count)->amountForTerm(1, otPrice($p, 1, $interval, $terms))->getMinorAmount()->toInt())->toBe($minor);
+})->with([
+    ['month', 1, 'day', 7, 28],
+    ['month', 1, 'day', 30, 120],
+    ['month', 1, 'day', 90, 360],
+    ['month', 1, 'day', 180, 720],
+    ['month', 1, 'day', 365, 1440],
+    ['year', 1, 'day', 365, 120],
+    ['day', 30, 'month', 1, 120],
+    ['day', 30, 'year', 1, 1440],
+    ['day', 365, 'year', 1, 120],
+    ['week', 1, 'month', 1, 514],
+]);
 
 it('bills a monthly option for every month of a yearly renewal', function () {
     $product = otProduct();

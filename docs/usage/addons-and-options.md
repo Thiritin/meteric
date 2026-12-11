@@ -212,10 +212,11 @@ price and renews at it. An item that later changes term moves the option to
 `Price::amountForTerm($qty, $term)` is `amountForQuantity($qty)` scaled to one
 period of `$term`; `Price::scaleToTerm($money, $term)` scales any amount, and
 `Price::termRatio($term)` returns the `[term, own]` ratio of the two periods.
-Amounts are left as they are when the periods are equal, either price is not
-recurring, or the periods do not convert: days and weeks scale among themselves,
-months and years among themselves, and a weekly option on a monthly item bills
-its weekly amount.
+Amounts are left as they are when the periods are equal or either price is not
+recurring. Between days or weeks and months or years, a month counts as 30 days
+and a year as 365: a monthly option on a 90 day term bills three months, on a
+365 day term twelve, and on a 7 day term seven thirtieths. Set a term price to
+bill another amount there.
 
 ### Tiered and volume pricing
 

@@ -319,8 +319,7 @@ class Price extends MetericModel
 
     /**
      * Scale an amount quoted per this price's period to one period of $term.
-     * Unchanged when either side is not recurring, the periods are equal, or
-     * they do not convert (days and weeks against months and years).
+     * Unchanged when either side is not recurring or the periods are equal.
      */
     public function scaleToTerm(Money $amount, ?Price $term): Money
     {
@@ -331,7 +330,8 @@ class Price extends MetericModel
 
     /**
      * The term's period over this price's period as [numerator, denominator],
-     * or null when there is nothing to scale.
+     * or null when there is nothing to scale. Against days and weeks a month
+     * is 30 days and a year 365, so 365 days are twelve months.
      *
      * @return array{int,int}|null
      */
@@ -350,7 +350,21 @@ class Price extends MetericModel
         [$unit, $own] = $length($this->interval, $this->interval_count ?? 1);
         [$termUnit, $terms] = $length($term->interval, $term->interval_count ?? 1);
 
-        return $unit !== $termUnit || $own === $terms ? null : [$terms, $own];
+        if ($unit === $termUnit) {
+            return $own === $terms ? null : [$terms, $own];
+        }
+
+        $months = fn (int $days): array => $days % 365 === 0 ? [12 * intdiv($days, 365), 1] : [$days, 30];
+
+        if ($termUnit === 'day') {
+            [$num, $den] = $months($terms);
+
+            return [$num, $den * $own];
+        }
+
+        [$num, $den] = $months($own);
+
+        return [$terms * $den, $num];
     }
 
     /**
