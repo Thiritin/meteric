@@ -277,3 +277,89 @@ it('caps a consumer notice stated on a price the same way it caps one stated on 
 
     expect(app(SubscriptionManager::class)->noticeDays(cncSub($account, $price)))->toBe(30);
 });
+
+function cncYearly(BuyerType $type, ?int $termPeriods = null): Subscription
+{
+    $product = Product::create([
+        'type' => 'vps', 'slug' => 'cnc-'.uniqid(), 'name' => 'VPS', 'pricing_model' => 'fixed',
+        'config' => ['cancel_notice_days' => 90],
+    ]);
+    $price = Price::create([
+        'product_id' => $product->id, 'currency' => 'EUR', 'amount_minor' => 12000,
+        'pricing_model' => 'fixed', 'interval' => 'year', 'interval_count' => 1,
+        'minimum_term_periods' => $termPeriods,
+    ]);
+
+    return Meteric::subscribe()->account(cncBuyer($type))->at(CarbonImmutable::parse('2026-06-01Z'))->add($price, 1)->create();
+}
+
+function cncDates(Subscription $sub, int $count = 3): array
+{
+    return array_map(fn ($d) => $d->toDateString(), Meteric::cancellationOptions($sub->fresh(), $count));
+}
+
+it('holds a consumer to the year end inside the first year', function () {
+    config()->set('meteric.subscriptions.consumer_notice_cap', '1 month');
+    config()->set('meteric.subscriptions.consumer_cancel_step', '1 month');
+
+    expect(cncDates(cncYearly(BuyerType::Consumer)))->toBe(['2027-06-01', '2027-07-01', '2027-08-01']);
+});
+
+it('offers a consumer every month once the first year has renewed, and marks the cancel', function () {
+    config()->set('meteric.subscriptions.consumer_notice_cap', '1 month');
+    config()->set('meteric.subscriptions.consumer_cancel_step', '1 month');
+    $sub = cncYearly(BuyerType::Consumer);
+
+    test()->travelTo(CarbonImmutable::parse('2027-06-01Z'));
+    Meteric::renew($sub->fresh());
+    test()->travelTo(CarbonImmutable::parse('2027-08-15Z'));
+
+    // One month of notice back from 2027-09-01 is 2027-08-01, already past.
+    expect(cncDates($sub))->toBe(['2027-10-01', '2027-11-01', '2027-12-01']);
+
+    Meteric::cancel($sub->fresh(), CarbonImmutable::parse('2027-10-01Z'));
+
+    expect($sub->fresh()->cancel_at->toDateString())->toBe('2027-10-01')
+        ->and($sub->fresh()->metadata['cancel_refunds_unused'])->toBeTrue();
+});
+
+it('keeps a business on yearly boundaries after the first year', function () {
+    config()->set('meteric.subscriptions.consumer_notice_cap', '1 month');
+    config()->set('meteric.subscriptions.consumer_cancel_step', '1 month');
+    $sub = cncYearly(BuyerType::Business);
+
+    test()->travelTo(CarbonImmutable::parse('2027-06-01Z'));
+    Meteric::renew($sub->fresh());
+    test()->travelTo(CarbonImmutable::parse('2027-08-15Z'));
+
+    expect(cncDates($sub, 2))->toBe(['2028-06-01', '2029-06-01']);
+
+    Meteric::cancel($sub->fresh(), 'period_end');
+    expect($sub->fresh()->metadata)->not->toHaveKey('cancel_refunds_unused');
+});
+
+it('opens no steps before a minimum term longer than the first period ends', function () {
+    config()->set('meteric.subscriptions.consumer_cancel_step', '1 month');
+    $sub = cncYearly(BuyerType::Consumer, termPeriods: 2);
+
+    test()->travelTo(CarbonImmutable::parse('2027-06-01Z'));
+    Meteric::renew($sub->fresh());
+
+    expect(cncDates($sub, 2))->toBe(['2028-06-01', '2028-07-01']);
+});
+
+it('leaves a monthly price on its own boundaries', function () {
+    config()->set('meteric.subscriptions.consumer_cancel_step', '1 month');
+    $sub = cncSub(cncBuyer(BuyerType::Consumer), cncPlan());
+
+    test()->travelTo(CarbonImmutable::parse('2026-07-01Z'));
+    Meteric::renew($sub->fresh());
+
+    expect(cncDates($sub, 2))->toBe(['2026-08-01', '2026-09-01']);
+});
+
+it('refuses a cancel step nobody can parse rather than dropping it', function () {
+    config()->set('meteric.subscriptions.consumer_cancel_step', 'monthly');
+
+    expect(fn () => Meteric::cancellationOptions(cncYearly(BuyerType::Consumer)))->toThrow(InvalidArgumentException::class);
+});

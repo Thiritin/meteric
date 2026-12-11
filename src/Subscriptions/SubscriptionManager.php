@@ -21,6 +21,7 @@ use Meteric\Enums\ChargeReason;
 use Meteric\Enums\ChargeState;
 use Meteric\Enums\DiscountsOnSwitch;
 use Meteric\Enums\DowngradePolicy;
+use Meteric\Enums\Interval;
 use Meteric\Enums\InvoiceState;
 use Meteric\Enums\ItemState;
 use Meteric\Enums\LateRenewal;
@@ -53,6 +54,7 @@ use Meteric\Models\SubscriptionItem;
 use Meteric\Proration\Prorator;
 use Meteric\Support\Models;
 use Meteric\Support\Period;
+use Meteric\Support\RecurrenceRule;
 use Meteric\Usage\UsageRollup;
 
 /** Lifecycle operations on existing subscriptions: renew, change plan, cancel. */
@@ -740,6 +742,16 @@ final class SubscriptionManager
             );
         }
 
+        // Decided here, while the items are still active, because enactment
+        // closes them and the first term can no longer be read back.
+        $step = $this->consumerCancelStep($sub);
+        $firstTermEnd = $step === null ? null : $this->firstTermEnd($sub);
+        if ($step !== null && ($firstTermEnd === null || ! $target->lessThan($firstTermEnd->startOfDay()))) {
+            $metadata['cancel_refunds_unused'] = true;
+        } else {
+            unset($metadata['cancel_refunds_unused']);
+        }
+
         $sub->forceFill(['cancel_at' => $target, 'metadata' => $metadata])->save();
 
         SubscriptionCancellationScheduled::dispatch($sub, $target, $meta);
@@ -869,7 +881,9 @@ final class SubscriptionManager
     /**
      * The next cancellable term boundaries (for a "cancel at end of period N"
      * dropdown). Returns up to $count future period ends that still satisfy the
-     * notice window. UI renders them; the system enforces them.
+     * notice window. For a consumer under `consumer_cancel_step`, the steps
+     * inside a period are on offer too once the first term has ended. UI
+     * renders them; the system enforces them.
      *
      * @return list<CarbonImmutable>
      */
@@ -890,21 +904,89 @@ final class SubscriptionManager
         // A boundary inside the term is not on offer at all, so the notice
         // window is measured against the first boundary that is: notice
         // attaches to the end of the term, never to its start.
+        $step = $this->consumerCancelStep($sub);
+        $firstTermEnd = $step === null ? null : $this->firstTermEnd($sub)?->startOfDay();
+
         $out = [];
-        $boundary = $period->end;
         $limit = $count * 6 + $this->minimumTermPeriods($sub);
         for ($i = 0; count($out) < $count && $i < $limit; $i++) {
-            // Per boundary, because the cap is a calendar interval and the
-            // number of days in it moves with the month it is measured from.
-            $notice = $this->capNotice($sub, $catalogNotice, $boundary);
-            $cutoff = $notice > 0 ? $boundary->subDays($notice) : $boundary;
-            if ($now->lessThanOrEqualTo($cutoff) && ($committed === null || ! $boundary->lessThan($committed->startOfDay()))) {
-                $out[] = $boundary;
+            foreach ($this->boundariesIn($period, $step, $firstTermEnd) as $boundary) {
+                // Per boundary, because the cap is a calendar interval and the
+                // number of days in it moves with the month it is measured from.
+                $notice = $this->capNotice($sub, $catalogNotice, $boundary);
+                $cutoff = $notice > 0 ? $boundary->subDays($notice) : $boundary;
+                if (count($out) < $count && $now->lessThanOrEqualTo($cutoff) && ($committed === null || ! $boundary->lessThan($committed->startOfDay()))) {
+                    $out[] = $boundary;
+                }
             }
-            $boundary = $rule->period($boundary)->end;
+            $period = $rule->period($period->end);
         }
 
         return $out;
+    }
+
+    /**
+     * The boundaries one period offers: its end, preceded by every step from
+     * its start that falls on or after the first term's end. Counted from the
+     * start each time rather than chained, so a period opened on the 31st
+     * steps to the 28th of February and back to the 31st of March.
+     *
+     * @return list<CarbonImmutable>
+     */
+    private function boundariesIn(Period $period, ?RecurrenceRule $step, ?CarbonImmutable $firstTermEnd): array
+    {
+        $out = [];
+        for ($k = 1; $step !== null; $k++) {
+            $boundary = $step->interval->add($period->start, $k * $step->count);
+            if (! $boundary->lessThan($period->end)) {
+                break;
+            }
+            if ($firstTermEnd === null || ! $boundary->lessThan($firstTermEnd)) {
+                $out[] = $boundary;
+            }
+        }
+        $out[] = $period->end;
+
+        return $out;
+    }
+
+    /**
+     * The step `consumer_cancel_step` opens for this subscription, or null
+     * where none applies: no step configured, or a buyer who is not a consumer.
+     */
+    private function consumerCancelStep(Subscription $sub): ?RecurrenceRule
+    {
+        $step = config('meteric.subscriptions.consumer_cancel_step');
+
+        if ($step === null || $step === '' || ! ($sub->account?->buyer_type?->isConsumer() ?? false)) {
+            return null;
+        }
+
+        // Throws rather than answering "no step", for the reason the notice
+        // cap does: the step is a protection the buyer is owed.
+        if (! preg_match('/^\s*(\d+)\s*(day|week|month|year)s?\s*$/i', (string) $step, $m) || (int) $m[1] < 1) {
+            throw new \InvalidArgumentException(
+                "Invalid meteric.subscriptions.consumer_cancel_step: '{$step}' is not a count of days, weeks, months or years."
+            );
+        }
+
+        return new RecurrenceRule(Interval::from(strtolower($m[2])), (int) $m[1]);
+    }
+
+    /**
+     * When the subscription's first term ends: the minimum term its items
+     * were sold on, or the end of the period it was created in where that is
+     * later or no term was agreed. Null where no term was agreed and the
+     * subscription has renewed.
+     */
+    private function firstTermEnd(Subscription $sub): ?CarbonImmutable
+    {
+        $period = $sub->current_period;
+        $firstPeriodEnd = $period !== null && $sub->created_at !== null && ! $period->start->greaterThan($sub->created_at)
+            ? $period->end
+            : null;
+
+        return collect([$this->committedUntil($sub), $firstPeriodEnd])->filter()->max();
     }
 
     /**

@@ -183,6 +183,15 @@ return [
     */
     'subscriptions' => [
         'consumer_notice_cap' => env('METERIC_CONSUMER_NOTICE_CAP'),
+
+        // Once the first term (the minimum term, or the first period where
+        // none was agreed) has ended, a consumer may cancel to any step from
+        // the period start rather than only to the period's end, and the
+        // subscription is marked so the host refunds the paid time after the
+        // date. German BGB 309 Nr. 9 asks this of a renewal longer than a
+        // month. A count of days, weeks, months or years: '1 month'. Null,
+        // the default, opens nothing.
+        'consumer_cancel_step' => env('METERIC_CONSUMER_CANCEL_STEP'),
     ],
 
     /*

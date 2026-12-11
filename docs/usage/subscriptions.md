@@ -142,7 +142,7 @@ due. An item on a free
 price raises no base charge for its period, as an order does not, so a free
 subscription never produces a zero invoice; its configurable options and addons
 still bill. A
-[deferred plan change](/usage/plan-changes) attached to an item is applied at the
+[deferred plan change](/usage/plan-changes#what-is-still-unused) attached to an item is applied at the
 period boundary during renewal. Use the `dueForRenewal` scope to find work:
 
 ```php
@@ -276,7 +276,7 @@ Meteric::cancel($subscription, 'now');
 Meteric::cancel($subscription, CarbonImmutable::parse('2026-12-01'));
 ```
 
-Cancellation does not refund. A [postpaid](/usage/products-and-prices#billing-mode)
+Cancellation does not refund (see [the consumer cancel step](#the-consumer-cancel-step) for the marker a host refunds against). A [postpaid](/usage/products-and-prices#billing-mode)
 item is billed for the part of the period it ran up to the cancel, and under
 `now` a fixed discount takes only its share of that part. A prepaid item
 whose scheduled cancel falls inside its next period is billed for that period only
@@ -395,6 +395,37 @@ $manager->noticeDays($sub, $someLaterBoundary);     // against a boundary you na
 
 Capping a level up, in the caller, is the thing to avoid: the engine would go on
 offering the uncapped boundaries and then refuse the date the customer picked.
+
+### The consumer cancel step
+
+Some regimes also cap how long a consumer stays bound once the first term is
+over. Germany's § 309 Nr. 9 BGB is one: after the initial term a consumer
+contract may only run on indefinitely with at most one month's notice, so a
+yearly price cannot hold a consumer to the next year end. `consumer_cancel_step`
+adds boundaries inside a long period for consumers only:
+
+```php
+// config/meteric.php
+'subscriptions' => [
+    'consumer_cancel_step' => '1 month',   // null adds nothing, the default
+],
+```
+
+The steps fall every month from the period start, so a yearly period starting on
+the 15th offers the 15th of each month and then its own end. The notice cap still
+applies to each step. **The first term stays binding**: no step is offered before
+the later of the first period's end and the minimum term's end, so a consumer in
+the first year of a yearly price sees only the year end, as before. A period
+shorter than the step adds nothing, so monthly prices are unaffected. A value that
+is not a count of days, weeks, months or years throws.
+
+A consumer who cancels to a step has paid for the rest of the period. meteric
+does not refund it; it marks the subscription with
+`metadata['cancel_refunds_unused'] = true` when `cancel()` accepts a date on or
+after the first term's end for a consumer, and clears the mark on any other
+cancel. The host reads the mark once the cancel takes effect and refunds what
+[`unusedCharges()`](/usage/plan-changes#what-is-still-unused) returns at the cancel date, which counts
+credit notes already issued and so is safe to run twice.
 
 ### Minimum term
 
