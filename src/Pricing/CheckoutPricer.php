@@ -85,42 +85,24 @@ final class CheckoutPricer
             $row['options'],
         );
 
-        // Frozen due-now for the whole row: base + addons + options, then the
-        // one-time setups (base and options) on top.
-        $rowDueNow = $dueNow;
-        foreach ($addons as $a) {
-            $rowDueNow = $rowDueNow->plus(Money::ofMinor($a['amount_minor'], $terms->currency));
-        }
-        foreach ($options as $o) {
-            $rowDueNow = $rowDueNow->plus(Money::ofMinor($o['amount_minor'], $terms->currency));
-        }
-
+        // The parts of the row, one per charge the order raises: the invoice
+        // taxes and rounds each on its own line.
         $setup = $price->hasSetupFee() ? $price->setupFee() : $zero;
-        $rowSetup = $setup;
-        foreach ($addons as $a) {
-            $rowSetup = $rowSetup->plus(Money::ofMinor($a['setup_minor'], $terms->currency));
-        }
-        foreach ($options as $o) {
-            $rowSetup = $rowSetup->plus(Money::ofMinor($o['setup_minor'], $terms->currency));
-        }
-
-        // Ongoing per-period total (display only): full base + full extras.
-        $recurring = $zero;
-        if ($price->isRecurring()) {
-            $recurring = $price->amountFor($qty);
-            foreach ($addons as $a) {
-                $recurring = $recurring->plus(Money::ofMinor($a['amount_minor'], $terms->currency));
-            }
-            foreach ($options as $o) {
-                $recurring = $recurring->plus(Money::ofMinor($o['amount_minor'], $terms->currency));
-            }
-        }
+        $extras = $this->amounts([...$addons, ...$options], 'amount_minor', $terms);
+        $dueParts = [$dueNow, ...$extras];
+        $setupParts = [$setup, ...$this->amounts([...$addons, ...$options], 'setup_minor', $terms)];
+        // Ongoing per-period price (display only): full base + full extras.
+        $recurringParts = $price->isRecurring() ? [$price->amountFor($qty), ...$extras] : [];
 
         if ($this->inArrears($price)) {
             $addons = array_map(fn (array $a): array => ['amount_minor' => 0] + $a, $addons);
             $options = array_map(fn (array $o): array => ['amount_minor' => 0] + $o, $options);
-            $rowDueNow = $zero;
+            $dueParts = [];
         }
+
+        $rowDueNow = $this->sum($dueParts, $terms);
+        $rowSetup = $this->sum($setupParts, $terms);
+        $recurring = $this->sum($recurringParts, $terms);
 
         $label = $row['label'] ?? $price->product->name ?? 'Item';
 
@@ -143,7 +125,7 @@ final class CheckoutPricer
                 'options' => $options,
                 'discounts' => $discounts['frozen'],
             ],
-            line: new QuoteLine($label, $kind, $qty, $rowDueNow, $this->tax->resolve($rowDueNow, $terms->taxContext)->amount, covers: $covers),
+            line: new QuoteLine($label, $kind, $qty, $rowDueNow, $this->taxOn($dueParts, $terms), covers: $covers),
             dueNow: $rowDueNow->plus($rowSetup)->minus($discounts['off']),
             recurring: $recurring,
             interval: $price->isRecurring() ? $price->interval?->value : null,
@@ -151,14 +133,42 @@ final class CheckoutPricer
             nextChargeAt: $price->isRecurring() ? $ongoing?->end : null,
             estimated: $usage,
             setupLine: $rowSetup->isPositive()
-                ? new QuoteLine($label.' setup', LineKind::Setup, 1, $rowSetup, $this->tax->resolve($rowSetup, $terms->taxContext)->amount)
+                ? new QuoteLine($label.' setup', LineKind::Setup, 1, $rowSetup, $this->taxOn($setupParts, $terms))
                 : null,
             discountLines: $discounts['lines'],
             recurringDiscount: $discounts['recurring'],
             discountUntil: $discounts['until'],
             discountOpenEnded: $discounts['open_ended'],
-            recurringTax: $this->tax->resolve($recurring, $terms->taxContext)->amount,
+            recurringTax: $this->taxOn($recurringParts, $terms),
         );
+    }
+
+    /**
+     * @param  list<array<string,mixed>>  $extras
+     * @return list<Money>
+     */
+    private function amounts(array $extras, string $key, CheckoutTerms $terms): array
+    {
+        return array_map(fn (array $extra): Money => Money::ofMinor($extra[$key], $terms->currency), $extras);
+    }
+
+    /** @param list<Money> $parts */
+    private function sum(array $parts, CheckoutTerms $terms): Money
+    {
+        return array_reduce($parts, fn (Money $carry, Money $part): Money => $carry->plus($part), $terms->zero());
+    }
+
+    /**
+     * Tax on each part, then summed, as LineComposer does per invoice line.
+     * Taxing the sum instead rounds once and can miss the invoice by a cent.
+     *
+     * @param  list<Money>  $parts
+     */
+    private function taxOn(array $parts, CheckoutTerms $terms): Money
+    {
+        $charged = array_values(array_filter($parts, fn (Money $part): bool => ! $part->isZero()));
+
+        return $this->sum(array_map(fn (Money $part): Money => $this->tax->resolve($part, $terms->taxContext)->amount, $charged), $terms);
     }
 
     /**

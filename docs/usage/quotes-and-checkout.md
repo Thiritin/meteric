@@ -73,12 +73,21 @@ are a 6-day stub (€2.00, kind `prorated`) and the first full month (€10.00, 
 `full_period`); recurring is €10/month, next charged on 1 August, because the
 full month paid now runs through July.
 
+## How tax is rounded
+
+Tax is calculated and rounded on each part of a row, then summed: the base price,
+each addon, each option, each setup fee and each discount. The invoice carries
+one line per part, so the quoted total, the amount charged and the invoice total
+are the same to the cent. At 19%, parts of €3.71, €1.71 and €0.71 carry €0.70,
+€0.32 and €0.13 of tax and total €7.28. A quote line groups parts, so its
+`tax_minor` can differ by a cent from the rate applied to its `amount_minor`.
+
 ## Postpaid lines
 
 A fixed price in `InArrears` mode bills at the end of each period, so its quote
 has nothing due now. The period price is `recurringTotal`, with its tax in
 `recurringTaxTotal()` and both together in `recurringGross()`. The tax is
-resolved per line, the same way as the due-now tax, so the gross matches the
+resolved per part, the same way as the due-now tax, so the gross matches the
 invoice raised at period end. `recurringGross()` is the regular price; a
 recurring discount is in `recurringDiscountTotal()`.
 
