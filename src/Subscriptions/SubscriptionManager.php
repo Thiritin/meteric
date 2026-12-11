@@ -744,9 +744,7 @@ final class SubscriptionManager
 
         // Decided here, while the items are still active, because enactment
         // closes them and the first term can no longer be read back.
-        $step = $this->consumerCancelStep($sub);
-        $firstTermEnd = $step === null ? null : $this->firstTermEnd($sub);
-        if ($step !== null && ($firstTermEnd === null || ! $target->lessThan($firstTermEnd->startOfDay()))) {
+        if ($this->refundsUnused($sub, $target)) {
             $metadata['cancel_refunds_unused'] = true;
         } else {
             unset($metadata['cancel_refunds_unused']);
@@ -954,6 +952,22 @@ final class SubscriptionManager
      * The step `consumer_cancel_step` opens for this subscription, or null
      * where none applies: no step configured, or a buyer who is not a consumer.
      */
+    /**
+     * Whether a cancel to $target is a consumer leaving after the first term
+     * under `consumer_cancel_step`, which `cancel()` marks with
+     * `metadata.cancel_refunds_unused` for the host to refund.
+     */
+    public function refundsUnused(Subscription $sub, CarbonImmutable $target): bool
+    {
+        if ($this->consumerCancelStep($sub) === null) {
+            return false;
+        }
+
+        $firstTermEnd = $this->firstTermEnd($sub);
+
+        return $firstTermEnd === null || ! $target->lessThan($firstTermEnd->startOfDay());
+    }
+
     private function consumerCancelStep(Subscription $sub): ?RecurrenceRule
     {
         $step = config('meteric.subscriptions.consumer_cancel_step');

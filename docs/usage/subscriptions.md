@@ -423,7 +423,8 @@ A consumer who cancels to a step has paid for the rest of the period. meteric
 does not refund it; it marks the subscription with
 `metadata['cancel_refunds_unused'] = true` when `cancel()` accepts a date on or
 after the first term's end for a consumer, and clears the mark on any other
-cancel. The host reads the mark once the cancel takes effect and refunds what
+cancel. `Meteric::cancelRefundsUnused($sub, $date)` answers the same question
+before cancelling, for a preview. The host reads the mark once the cancel takes effect and refunds what
 [`unusedCharges()`](/usage/plan-changes#what-is-still-unused) returns at the cancel date, which counts
 credit notes already issued and so is safe to run twice.
 

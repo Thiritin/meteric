@@ -565,6 +565,12 @@ final class Meteric
         return app(SubscriptionManager::class)->cancellationOptions($sub, $count);
     }
 
+    /** Whether cancelling $sub to $target marks it `cancel_refunds_unused`. */
+    public function cancelRefundsUnused(Subscription $sub, CarbonImmutable $target): bool
+    {
+        return app(SubscriptionManager::class)->refundsUnused($sub, $target);
+    }
+
     /** The moment the subscription stops being committed, or null where it was sold on no minimum term. */
     public function committedUntil(Subscription $sub): ?CarbonImmutable
     {

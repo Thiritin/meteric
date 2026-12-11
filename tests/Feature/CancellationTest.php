@@ -316,6 +316,7 @@ it('offers a consumer every month once the first year has renewed, and marks the
 
     // One month of notice back from 2027-09-01 is 2027-08-01, already past.
     expect(cncDates($sub))->toBe(['2027-10-01', '2027-11-01', '2027-12-01']);
+    expect(Meteric::cancelRefundsUnused($sub->fresh(), CarbonImmutable::parse('2027-10-01Z')))->toBeTrue();
 
     Meteric::cancel($sub->fresh(), CarbonImmutable::parse('2027-10-01Z'));
 
@@ -333,6 +334,7 @@ it('keeps a business on yearly boundaries after the first year', function () {
     test()->travelTo(CarbonImmutable::parse('2027-08-15Z'));
 
     expect(cncDates($sub, 2))->toBe(['2028-06-01', '2029-06-01']);
+    expect(Meteric::cancelRefundsUnused($sub->fresh(), CarbonImmutable::parse('2028-06-01Z')))->toBeFalse();
 
     Meteric::cancel($sub->fresh(), 'period_end');
     expect($sub->fresh()->metadata)->not->toHaveKey('cancel_refunds_unused');
