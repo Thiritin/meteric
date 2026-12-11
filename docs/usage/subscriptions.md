@@ -419,6 +419,17 @@ the first year of a yearly price sees only the year end, as before. A period
 shorter than the step adds nothing, so monthly prices are unaffected. A value that
 is not a count of days, weeks, months or years throws.
 
+`consumer_cancel_step_exempt` lists product types the step never applies to, for
+a fee the host pays on to a third party for the whole period, such as a domain
+registration:
+
+```php
+'consumer_cancel_step_exempt' => ['domain'],
+```
+
+A subscription with an item of such a type keeps its period ends for every
+buyer, and `cancelRefundsUnused()` answers false for it.
+
 A consumer who cancels to a step has paid for the rest of the period. meteric
 does not refund it; it marks the subscription with
 `metadata['cancel_refunds_unused'] = true` when `cancel()` accepts a date on or

@@ -192,6 +192,11 @@ return [
         // month. A count of days, weeks, months or years: '1 month'. Null,
         // the default, opens nothing.
         'consumer_cancel_step' => env('METERIC_CONSUMER_CANCEL_STEP'),
+
+        // Product types the step never applies to, for a fee paid on to a
+        // third party for the whole period, such as a domain registration. A
+        // subscription with an item of such a type keeps its period ends.
+        'consumer_cancel_step_exempt' => [],
     ],
 
     /*

@@ -949,10 +949,6 @@ final class SubscriptionManager
     }
 
     /**
-     * The step `consumer_cancel_step` opens for this subscription, or null
-     * where none applies: no step configured, or a buyer who is not a consumer.
-     */
-    /**
      * Whether a cancel to $target is a consumer leaving after the first term
      * under `consumer_cancel_step`, which `cancel()` marks with
      * `metadata.cancel_refunds_unused` for the host to refund.
@@ -968,11 +964,21 @@ final class SubscriptionManager
         return $firstTermEnd === null || ! $target->lessThan($firstTermEnd->startOfDay());
     }
 
+    /**
+     * The step `consumer_cancel_step` opens for this subscription, or null
+     * where none applies: no step configured, a buyer who is not a consumer,
+     * or an item whose product type is in `consumer_cancel_step_exempt`.
+     */
     private function consumerCancelStep(Subscription $sub): ?RecurrenceRule
     {
         $step = config('meteric.subscriptions.consumer_cancel_step');
 
         if ($step === null || $step === '' || ! ($sub->account?->buyer_type?->isConsumer() ?? false)) {
+            return null;
+        }
+
+        $exempt = (array) config('meteric.subscriptions.consumer_cancel_step_exempt', []);
+        if ($exempt !== [] && $sub->items()->whereHas('product', fn ($q) => $q->whereIn('type', $exempt))->exists()) {
             return null;
         }
 
