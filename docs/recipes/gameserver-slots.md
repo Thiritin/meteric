@@ -44,7 +44,7 @@ $runtimePrice = Price::create([
 ### Slots: a volume-priced quantity option
 
 Slots are a `quantity` option priced with `PricingModel::Volume`: the more slots,
-the cheaper each one. A tier is `['up_to' => int|null, 'unit_minor' => int]`,
+the cheaper each one. A tier is `['up_to' => int|null, 'unit_minor' => int|string]`,
 ordered low to high, `up_to: null` is the last unbounded tier.
 
 ```php

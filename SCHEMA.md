@@ -167,14 +167,16 @@ CREATE TABLE meteric_meter_dimensions (
   key            text NOT NULL,                 -- 'cpu_hour' | 'traffic_out_gb' | 'iops' | 'slot_hour'
   unit           text NOT NULL,                 -- display unit
   aggregation    meteric_aggregation NOT NULL DEFAULT 'sum',
+  pricing_model  text NOT NULL DEFAULT 'per_unit' CHECK (pricing_model IN ('per_unit','tiered','volume')),
   rate           numeric(20,8) NOT NULL CHECK (rate >= 0),  -- per unit, or per block when block_size is set
   block_size     numeric(20,6),                     -- bill per block of this many units (ceil); NULL = per unit
   currency       char(3) NOT NULL CHECK (currency ~ '^[A-Z]{3}$'),
   included_qty   numeric(20,6) NOT NULL DEFAULT 0,   -- free allowance per cycle
   cap_minor      bigint,                            -- per-dimension cap
-  tiers          jsonb NOT NULL DEFAULT '[]',
+  tiers          jsonb NOT NULL DEFAULT '[]',       -- read when pricing_model is tiered or volume
   created_at     timestamptz NOT NULL DEFAULT now(),
-  UNIQUE (product_id, key)
+  UNIQUE (product_id, key),
+  CHECK (pricing_model = 'per_unit' OR jsonb_array_length(tiers) > 0)
 );
 ```
 

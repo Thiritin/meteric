@@ -71,6 +71,45 @@ With 100 TB free and €5 per 50 TB block: 101 to 150 TB bills one block (€5),
 to 200 TB bills two (€10). The charge's `quantity` is the number of blocks, and
 its metadata holds `used`, `unit`, `overage`, and `block_size`.
 
+### Graduated and volume tiers
+
+Set `pricing_model` to rate the overage through `tiers` instead of the flat
+`rate`. The values are the ones a `Price` uses:
+
+| `pricing_model` | Rates the billed units by |
+|-----------------|---------------------------|
+| `PerUnit` (default) | The flat `rate`, per unit or per block. |
+| `Tiered` | Graduated: each slice of the units at its own tier's rate, summed. |
+| `Volume` | All of the units at the rate of the tier they land in. |
+
+A tier is `['up_to' => int|null, 'unit_minor' => int|string]`, ordered low to
+high, with `up_to: null` as the last, open-ended tier. `unit_minor` is the price
+of one unit in minor units; give a decimal string such as `'0.4'` for a rate
+below one minor unit (€0.004). Tiers count from the first unit of overage, after
+`included_qty`; with `block_size` set they count blocks. `cap_minor` still clamps
+the result.
+
+```php
+use Meteric\Enums\PricingModel;
+
+MeterDimension::create([
+    // ... product, key, unit, aggregation, currency ...
+    'pricing_model' => PricingModel::Tiered,
+    'rate'          => '0',           // unused while tiers price the dimension
+    'included_qty'  => 100,           // first 100 GB free
+    'tiers'         => [
+        ['up_to' => 100,  'unit_minor' => 5],      // next 100 GB at €0.05
+        ['up_to' => 500,  'unit_minor' => 3],      // up to 500 GB of overage at €0.03
+        ['up_to' => null, 'unit_minor' => '0.5'],  // beyond at €0.005
+    ],
+]);
+```
+
+With 400 GB used, the overage is 300 GB: graduated bills 100 × €0.05 + 200 ×
+€0.03 = €11, volume would bill 300 × €0.03 = €9. A tiered or volume dimension
+must carry at least one tier; the table refuses one without. Its charges carry
+no `unit_rate`, since no single rate priced them.
+
 ## Recording usage
 
 ```php

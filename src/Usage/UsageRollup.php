@@ -88,7 +88,7 @@ final class UsageRollup
                     'description' => sprintf("%s: %s %s\n%s", ucfirst($dimension->key), $this->trim($used), $dimension->unit, $period->label()),
                     'quantity' => $dimension->billedUnits($used),  // blocks when block_size set, else overage units
                     'unit' => $dimension->unit,                    // GB, hours, ...
-                    'unit_rate' => $dimension->rate,
+                    'unit_rate' => $dimension->unitRate(),
                     'amount_minor' => $amount->getMinorAmount()->toInt(),
                     'currency' => $dimension->currency,
                     'covers' => $period,
@@ -160,7 +160,7 @@ final class UsageRollup
             'description' => sprintf("%s: %s %s\n%s", ucfirst($dimension->key), $this->trim($used), $dimension->unit, $period->label()),
             'quantity' => max(0.0, $dimension->billedUnits($used) - (float) $earlier->sum('quantity')),
             'unit' => $dimension->unit,
-            'unit_rate' => $dimension->rate,
+            'unit_rate' => $dimension->unitRate(),
             'amount_minor' => $amount,
             'currency' => $dimension->currency,
             'covers' => $period,

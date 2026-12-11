@@ -132,7 +132,7 @@ $extraMailboxes = addon('addon-mailboxes-5',  '+5 mailboxes',   150); // €1.50
 
 Extra IPs are a quantity option priced with a volume discount: the more you
 buy, the cheaper each one. Use `PricingModel::Volume` and a `tiers` table. A
-tier is `['up_to' => int|null, 'unit_minor' => int]`, ordered low to high, with
+tier is `['up_to' => int|null, 'unit_minor' => int|string]`, ordered low to high, with
 `up_to: null` as the last unbounded tier.
 
 ```php

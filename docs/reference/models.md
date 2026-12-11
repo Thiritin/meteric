@@ -138,12 +138,14 @@ maps to invoices.
 
 `meteric_meter_dimensions`: a usage axis on a product.
 
-- **Columns:** `key`, `unit`, `aggregation`, `rate` (string), `block_size`, `currency`, `included_qty`, `cap_minor`, `tiers` (array).
+- **Columns:** `key`, `unit`, `aggregation`, `pricing_model` (`PerUnit`, `Tiered` or `Volume`), `rate` (string), `block_size`, `currency`, `included_qty`, `cap_minor`, `tiers` (array).
 - **Relationships:** `product()`.
 - **Helpers:**
   - `overage(float $used): float`: `used` minus allowance.
   - `billedUnits(float $used): float`: overage, or block count when `block_size` is set.
-  - `amountFor(float $used): Money`: billed units × rate, clamped to the cap.
+  - `isTiered(): bool`: rated through `tiers` (`Tiered` or `Volume`).
+  - `unitRate(): ?string`: the flat rate, or null when tiers price the dimension.
+  - `amountFor(float $used): Money`: billed units × rate, or through the tiers, clamped to the cap.
 
 ## UsageRecord
 
