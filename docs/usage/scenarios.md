@@ -38,6 +38,7 @@ account pays no VAT, so gross equals net unless the row says otherwise.
 | Pay order | Collective schedule | Paying invoices at once, even on a collective account. | `tests/Scenarios/CheckoutScenarioTest.php` |
 | Pay order with other pending charges | Prepaid | The order's invoice holds only its own subscription's charges; the rest stay pending. | `tests/Scenarios/CheckoutScenarioTest.php` |
 | Quote, then subscribe | Prepaid monthly or yearly | The quote's due-now total equals the invoice issued at checkout. | `tests/Scenarios/QuoteOrderLifecycleScenarioTest.php` |
+| Quote, order, pay, renew | Prepaid and postpaid, German, Dutch, reverse charge and no VAT | Tax is rounded on each part, so the quoted, charged and invoiced totals are the same to the cent, and a renewal bills the quoted recurring gross. | `tests/Scenarios/QuoteMatchesInvoiceScenarioTest.php` |
 | Frozen price, expiry, cancel, complete, approval | Any | An order holds its price after a catalogue change, expires after a day, refuses conversion once canceled or expired, and a completed plan-change order charges nothing. | `tests/Scenarios/QuoteOrderLifecycleScenarioTest.php` |
 | Account transfer | Any | Every record moves to the surviving account; no amount, number or state changes, and later billing lands there. | `tests/Scenarios/AccountTransferScenarioTest.php` |
 
