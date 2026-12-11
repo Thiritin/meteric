@@ -118,6 +118,7 @@ account pays no VAT, so gross equals net unless the row says otherwise.
 | Discount at checkout | Prepaid, 100% Setup plus a percent | The setup fee is waived and the first period discounted. | `tests/Scenarios/DiscountScenarioTest.php` |
 | Cancel a discount | Prepaid, German VAT | Later invoices bill the full price; earlier invoices are untouched. | `tests/Scenarios/DiscountScenarioTest.php` |
 | Discount on a mid-period change | Prepaid upgrade or addon booking | The running discount comes off the prorated charge and spends no term. | `tests/Scenarios/DiscountScenarioTest.php` |
+| Preview of a discounted change | No, one or stacked discounts, ended or not started | `changeLines()` states the lines the invoice then carries. | `tests/Scenarios/DiscountScenarioTest.php` |
 | Discount on a period billed in parts | Postpaid, plan change mid-period | The period is discounted once across its parts. | `tests/Scenarios/DiscountScenarioTest.php` |
 | Void with charges | Prepaid, one-term discount | Voiding the invoice that spent the term gives the term back. | `tests/Scenarios/DiscountScenarioTest.php` |
 
