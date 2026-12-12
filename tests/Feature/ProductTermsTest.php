@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Meteric\Enums\Interval;
 use Meteric\Enums\PricePurpose;
 use Meteric\Models\Price;
@@ -116,4 +117,21 @@ it('picks one row deterministically when terms share an interval', function () {
     $six = termPrice($product, 'month', 1, 1200, ['valid_from' => '2026-01-01', 'minimum_term_periods' => 6]);
 
     expect($product->priceFor('EUR', PricePurpose::Recurring, Interval::Month)->id)->toBe($six->id);
+});
+
+it('prices from eager loaded prices without a query', function () {
+    $product = termProduct();
+    termPrice($product, 'year', 1, 10000, ['valid_from' => '2026-01-01']);
+    $monthly = termPrice($product, 'month', 1, 1000, ['valid_from' => '2026-02-01']);
+    termPrice($product, 'month', 1, 900, ['valid_from' => '2025-01-01', 'valid_to' => '2026-01-01']);
+    Price::create(['product_id' => $product->id, 'currency' => 'USD', 'amount_minor' => 1100, 'pricing_model' => 'fixed', 'interval' => 'month', 'interval_count' => 1]);
+
+    $expected = $product->terms('EUR')->pluck('id')->all();
+    $loaded = Product::with('prices')->find($product->id);
+    DB::enableQueryLog();
+
+    expect($loaded->terms('EUR')->pluck('id')->all())->toBe($expected)
+        ->and($loaded->priceFor('EUR')->id)->toBe($monthly->id)
+        ->and($loaded->currencyFor('CHF'))->toBe('EUR')
+        ->and(DB::getQueryLog())->toBe([]);
 });

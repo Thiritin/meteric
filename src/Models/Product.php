@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Meteric\Models;
 
 use Carbon\CarbonImmutable;
-use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\MorphTo;
@@ -14,6 +13,7 @@ use Meteric\Contracts\CatalogDefaults;
 use Meteric\Enums\DowngradePolicy;
 use Meteric\Enums\Interval;
 use Meteric\Enums\PricePurpose;
+use Meteric\Enums\PriceScope;
 use Meteric\Enums\PricingModel;
 use Meteric\Pricing\Currencies;
 use Meteric\Support\Models;
@@ -122,13 +122,8 @@ class Product extends MetericModel
     public function priceFor(string $currency, PricePurpose $purpose = PricePurpose::Recurring, ?Interval $interval = null, ?int $intervalCount = null): ?Price
     {
         return $this->currentPrices($currency, $purpose)
-            ->when($interval !== null, fn (Builder $q) => $q
-                ->where('interval', $interval?->value)
-                ->where('interval_count', $intervalCount ?? 1))
-            ->latest('valid_from')
-            ->orderByRaw('minimum_term_periods asc nulls first')
-            ->orderBy('id')
-            ->first();
+            ->first(fn (Price $p): bool => $interval === null
+                || ($p->interval === $interval && $p->interval_count === ($intervalCount ?? 1)));
     }
 
     /**
@@ -147,13 +142,13 @@ class Product extends MetericModel
     {
         $preferred = strtoupper(trim($preferred));
 
-        if ($this->currentPrices($preferred, $purpose)->exists()) {
+        if ($this->currentPrices($preferred, $purpose)->isNotEmpty()) {
             return $preferred;
         }
 
         $default = Currencies::default();
 
-        if ($default !== $preferred && $this->currentPrices($default, $purpose)->exists()) {
+        if ($default !== $preferred && $this->currentPrices($default, $purpose)->isNotEmpty()) {
             return $default;
         }
 
@@ -173,11 +168,8 @@ class Product extends MetericModel
         $epoch = CarbonImmutable::create(2000, 1, 1, 0, 0, 0, 'UTC');
 
         return $this->currentPrices($currency, $purpose)
-            ->whereNotNull('interval')
-            ->whereNotNull('interval_count')
-            ->orderByDesc('valid_from')
-            ->get()
-            ->each(fn (Price $p) => $p->setRelation('product', $this))
+            ->filter(fn (Price $p): bool => $p->interval !== null && $p->interval_count !== null)
+            ->map(fn (Price $p): Price => (clone $p)->setRelation('product', $this))
             ->unique(fn (Price $p): string => $p->interval?->value.':'.$p->interval_count.':'.$p->minimumTerm())
             ->sortBy(fn (Price $p): array => [$p->recurrence()->nextEnd($epoch)->getTimestamp(), $p->minimumTerm()])
             ->values();
@@ -204,15 +196,31 @@ class Product extends MetericModel
      * identically in every calculation, which is exactly why it has to be
      * excluded here by the flag rather than left to each caller to notice.
      *
-     * @return HasMany<Price, $this>
+     * Read from the `prices` relation when it is loaded, so a list of products
+     * eager loaded `with('prices')` is priced without a query per product, and
+     * with one query otherwise. Newest first, then the lowest own minimum term
+     * (unset first), then the lowest id.
+     *
+     * @return Collection<int, Price>
      */
-    private function currentPrices(string $currency, PricePurpose $purpose): HasMany
+    private function currentPrices(string $currency, PricePurpose $purpose): Collection
     {
-        return $this->prices()
-            ->catalog()
-            ->whereNull('valid_to')
-            ->where('currency', $currency)
-            ->where('purpose', $purpose->value);
+        $prices = $this->relationLoaded('prices')
+            ? $this->prices->filter(fn (Price $p): bool => $p->scope === PriceScope::Catalog
+                && $p->valid_to === null
+                && $p->currency === $currency
+                && $p->purpose === $purpose)
+            : $this->prices()
+                ->catalog()
+                ->whereNull('valid_to')
+                ->where('currency', $currency)
+                ->where('purpose', $purpose->value)
+                ->get();
+
+        return $prices
+            ->sort(fn (Price $a, Price $b): int => [$b->valid_from, $a->minimum_term_periods ?? -1, $a->id]
+                <=> [$a->valid_from, $b->minimum_term_periods ?? -1, $b->id])
+            ->values();
     }
 
     public function isMetered(): bool

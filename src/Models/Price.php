@@ -44,6 +44,8 @@ use Meteric\Support\RecurrenceRule;
  * @property bool $tax_inclusive
  * @property ?int $minimum_term_periods null = take the product's
  * @property ?int $cancel_notice_days null = take the product's
+ * @property CarbonImmutable $valid_from
+ * @property ?CarbonImmutable $valid_to
  */
 class Price extends MetericModel
 {
