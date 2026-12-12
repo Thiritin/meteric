@@ -111,6 +111,7 @@ can have a parent for consolidated billing.
 - **Helpers:**
   - `total(): Money`, `outstanding(): Money` (total less credit notes less what was paid and kept, never below zero).
   - `balanceMinor(): int` (outstanding, signed), `creditedMinor(): int` (gross of non-void credit notes), `refundedMinor(): int` (refunds of payments applied to it).
+  - Scope `withBalances()` selects `credited_minor` and `refunded_minor`, which the two helpers then read without a query.
   - `isPaid(): bool`, `isOverdue(): bool`.
 
 ## InvoiceLine

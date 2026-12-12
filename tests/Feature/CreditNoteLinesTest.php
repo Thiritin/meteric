@@ -231,6 +231,25 @@ it('records refunds against a payment up to its unrefunded remainder', function 
         ->and(Refund::count())->toBe(2);
 });
 
+it('selects credited and refunded totals with a list of invoices', function () {
+    $account = cnlAccount();
+    $invoice = cnlInvoice($account);
+    $untouched = cnlInvoice($account);
+    $payment = Meteric::recordPayment($invoice, Money::ofMinor($invoice->total_minor, 'EUR'), 'pi_1');
+    $note = Meteric::creditNote($invoice, Money::ofMinor(1000, 'EUR'), 'Refund');
+    Meteric::recordRefund($payment, Money::ofMinor(1190, 'EUR'), $note, 're_1');
+
+    $listed = Invoice::query()->withBalances()->get()->keyBy('id');
+
+    DB::enableQueryLog();
+    $read = [$listed[$invoice->id]->creditedMinor(), $listed[$invoice->id]->refundedMinor(), $listed[$untouched->id]->balanceMinor()];
+
+    expect(DB::getQueryLog())->toBe([])
+        ->and($read)->toBe([$invoice->creditedMinor(), $invoice->refundedMinor(), $untouched->balanceMinor()])
+        ->and($read[0])->toBe(1190)
+        ->and($read[1])->toBe(1190);
+});
+
 it('voids an invoice reverting its charges, or voiding them when asked', function () {
     $account = cnlAccount();
     $invoice = cnlInvoice($account);

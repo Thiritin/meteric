@@ -6,6 +6,7 @@ namespace Meteric\Models;
 
 use Brick\Money\Money;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Collection;
@@ -211,10 +212,11 @@ class Invoice extends MetericModel
     /** Gross of the non-void credit notes against this invoice. */
     public function creditedMinor(): int
     {
-        return (int) $this->creditNotes()
-            ->where('state', '!=', CreditState::Void->value)
-            ->selectRaw('coalesce(sum(amount_minor + tax_minor), 0) as gross')
-            ->value('gross');
+        if (array_key_exists('credited_minor', $this->attributes)) {
+            return (int) $this->attributes['credited_minor'];
+        }
+
+        return (int) $this->creditedQuery($this->creditNotes()->getQuery())->value('gross');
     }
 
     /**
@@ -223,9 +225,47 @@ class Invoice extends MetericModel
      */
     public function refundedMinor(): int
     {
-        return (int) Models::query(Refund::class)
-            ->whereIn('payment_id', $this->payments()->whereNull('reverses_allocation_id')->select('payment_id'))
-            ->sum('amount_minor');
+        if (array_key_exists('refunded_minor', $this->attributes)) {
+            return (int) $this->attributes['refunded_minor'];
+        }
+
+        return (int) $this->refundedQuery($this->payments()->getQuery())->value('refunded');
+    }
+
+    /**
+     * Selects `creditedMinor()` and `refundedMinor()` with each invoice, so a
+     * list's balances read no further queries. The figures are as of that read.
+     */
+    public function scopeWithBalances(Builder $query): void
+    {
+        $table = $query->getModel()->getTable();
+        $credits = Models::query(CreditNote::class);
+        $allocations = Models::query(PaymentAllocation::class);
+
+        if ($query->getQuery()->columns === null) {
+            $query->select("{$table}.*");
+        }
+
+        $query->addSelect([
+            'credited_minor' => $this->creditedQuery($credits->whereColumn($credits->qualifyColumn('invoice_id'), "{$table}.id")),
+            'refunded_minor' => $this->refundedQuery($allocations->whereColumn($allocations->qualifyColumn('invoice_id'), "{$table}.id")),
+        ]);
+    }
+
+    /** @param  Builder<CreditNote>  $creditNotes */
+    private function creditedQuery(Builder $creditNotes): Builder
+    {
+        return $creditNotes
+            ->where('state', '!=', CreditState::Void->value)
+            ->selectRaw('coalesce(sum(amount_minor + tax_minor), 0) as gross');
+    }
+
+    /** @param  Builder<PaymentAllocation>  $allocations */
+    private function refundedQuery(Builder $allocations): Builder
+    {
+        return Models::query(Refund::class)
+            ->whereIn('payment_id', $allocations->whereNull('reverses_allocation_id')->select('payment_id'))
+            ->selectRaw('coalesce(sum(amount_minor), 0) as refunded');
     }
 
     public function isPaid(): bool

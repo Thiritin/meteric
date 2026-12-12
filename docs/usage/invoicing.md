@@ -483,6 +483,15 @@ of 30.00 with a 4.00 note is paid by 26.00 and never goes overdue for the 4.00.
 Refunds are attributed through the payment's allocation. `recordPayment` applies a
 payment to exactly one invoice, so every refund of it belongs to that invoice.
 
+Each of `creditedMinor()` and `refundedMinor()` runs a query. A list that shows
+balances selects both with its invoices instead, and the helpers then read those
+columns. The figures are as of that read, so a write path loads the invoice
+without the scope.
+
+```php
+Invoice::query()->withBalances()->where('account_id', $account->id)->get();
+```
+
 **A paid invoice brings its subscriptions back from `past_due`.** When an invoice
 settles, each subscription it billed that `markOverdue` set to `past_due` returns
 to `active`, unless another invoice billing it is still open and overdue.
