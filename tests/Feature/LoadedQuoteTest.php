@@ -1,0 +1,50 @@
+<?php
+
+declare(strict_types=1);
+
+use Carbon\CarbonImmutable;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Meteric\Charges\ChargeAccruer;
+use Meteric\Facades\Meteric;
+use Meteric\Models\BillingAccount;
+use Meteric\Models\Price;
+use Meteric\Models\Product;
+use Meteric\Models\SubscriptionItem;
+use Meteric\Pricing\DiscountSpec;
+
+uses(RefreshDatabase::class);
+
+function loadedQuotePrice(int $minor, string $type): Price
+{
+    $product = Product::create(['type' => $type, 'slug' => 'lq-'.uniqid(), 'name' => 'Line', 'pricing_model' => 'fixed']);
+
+    return Price::create([
+        'product_id' => $product->id, 'currency' => 'EUR', 'amount_minor' => $minor,
+        'pricing_model' => 'fixed', 'interval' => 'month', 'interval_count' => 1,
+    ]);
+}
+
+it('quotes an item from its loaded addons and discounts as it would by querying them', function () {
+    $at = CarbonImmutable::parse('2026-06-01T00:00:00Z');
+    test()->travelTo($at);
+    $acc = BillingAccount::create(['owner_type' => 'user', 'owner_id' => '1', 'currency' => 'EUR']);
+    $item = Meteric::subscribe()->account($acc)->at($at)->add(loadedQuotePrice(3000, 'vps'), 1)->create()->items->first();
+    Meteric::addAddon($item, loadedQuotePrice(500, 'addon'), qty: 1, at: $at);
+    Meteric::applyDiscount($item, DiscountSpec::percent('20', 'TWENTY'));
+
+    $accruer = app(ChargeAccruer::class);
+    $price = $item->price;
+    $period = $item->fresh()->current_period;
+    $queried = $accruer->quote(SubscriptionItem::find($item->id), $price, $period);
+
+    $loaded = SubscriptionItem::with(['price', 'options', 'addons.price', 'discounts', 'subscription'])->find($item->id);
+    DB::enableQueryLog();
+    $quoted = $accruer->quote($loaded, $price, $period);
+    $reads = collect(DB::getQueryLog())->pluck('query')
+        ->filter(fn (string $sql) => str_contains($sql, 'meteric_addons') || str_contains($sql, 'meteric_discounts'));
+
+    expect($quoted->getMinorAmount()->toInt())->toBe($queried->getMinorAmount()->toInt())
+        ->and($quoted->getMinorAmount()->toInt())->toBe(2800)
+        ->and($reads)->toBeEmpty();
+});

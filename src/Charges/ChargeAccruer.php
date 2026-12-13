@@ -724,7 +724,7 @@ final class ChargeAccruer
             $total = $total->plus($amount);
         }
 
-        foreach ($this->addonAmounts($item, $base, $price) as ['amount' => $amount]) {
+        foreach ($this->addonAmounts($item, $base, $price, loaded: true) as ['amount' => $amount]) {
             $total = $total->plus($amount);
         }
 
@@ -753,15 +753,20 @@ final class ChargeAccruer
 
     /**
      * The item's active addons priced for one period. A relative addon is a
-     * percentage of $base, the period's own base amount.
+     * percentage of $base, the period's own base amount. Only a quote reads a
+     * loaded `addons` relation; accrual queries, so an addon booked after the
+     * load is still billed.
      *
      * @return list<array{addon:Addon,amount:Money,relative:bool}>
      */
-    private function addonAmounts(SubscriptionItem $item, Money $base, Price $term): array
+    private function addonAmounts(SubscriptionItem $item, Money $base, Price $term, bool $loaded = false): array
     {
         $priced = [];
+        $addons = $loaded && $item->relationLoaded('addons')
+            ? $item->addons->filter(fn (Addon $addon): bool => $addon->state === ItemState::Active)
+            : $item->addons()->where('state', ItemState::Active->value)->get();
 
-        foreach ($item->addons()->where('state', ItemState::Active->value)->get() as $addon) {
+        foreach ($addons as $addon) {
             $relative = $addon->price->isRelative();
 
             $priced[] = [
@@ -786,13 +791,18 @@ final class ChargeAccruer
         $currency = $item->subscription->currency;
         $offs = [];
 
-        $discounts = Models::query(Discount::class)
-            ->where('item_id', $item->id)
-            ->active()
-            ->forTarget(DiscountTarget::Line)
-            ->orderBy('created_at')
-            ->orderBy('id')
-            ->get();
+        $discounts = $item->relationLoaded('discounts')
+            ? $item->discounts
+                ->filter(fn (Discount $discount): bool => $discount->state === DiscountState::Active && $discount->target === DiscountTarget::Line)
+                ->sortBy([['created_at', 'asc'], ['id', 'asc']])
+                ->values()
+            : Models::query(Discount::class)
+                ->where('item_id', $item->id)
+                ->active()
+                ->forTarget(DiscountTarget::Line)
+                ->orderBy('created_at')
+                ->orderBy('id')
+                ->get();
 
         foreach ($discounts as $discount) {
             if (! $discount->hasTermsLeft()) {
