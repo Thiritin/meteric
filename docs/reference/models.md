@@ -83,7 +83,7 @@ can have a parent for consolidated billing.
   - `billingMode(): BillingMode`: item override → price → `InAdvance`.
   - `periodAmount(): Money`: amount for one full period at the item's quantity.
   - `hasPendingChange(): bool`: a deferred plan change is queued.
-  - `ChargeAccruer::gross()` and `quote()` read the `addons` and `discounts` relations when they are loaded, so a list loaded `with(['addons.price', 'discounts', 'subscription'])` is quoted without a query per item. Accrual always queries them.
+  - `ChargeAccruer::gross()` and `quote()` read the `addons` and `discounts` relations when they are loaded, so a list loaded `with(['addons.price', 'discounts', 'subscription'])` is quoted without a query per item. `windowLines(..., loaded: true)` does the same for a window preview. Accrual always queries them.
 
 ## Charge
 

@@ -48,3 +48,30 @@ it('quotes an item from its loaded addons and discounts as it would by querying 
         ->and($quoted->getMinorAmount()->toInt())->toBe(2800)
         ->and($reads)->toBeEmpty();
 });
+
+it('previews window lines from loaded addons and discounts when asked to', function () {
+    $at = CarbonImmutable::parse('2026-06-01T00:00:00Z');
+    test()->travelTo($at);
+    $acc = BillingAccount::create(['owner_type' => 'user', 'owner_id' => '1', 'currency' => 'EUR']);
+    $item = Meteric::subscribe()->account($acc)->at($at)->add(loadedQuotePrice(3000, 'vps'), 1)->create()->items->first();
+    Meteric::addAddon($item, loadedQuotePrice(500, 'addon'), qty: 1, at: $at);
+    Meteric::applyDiscount($item, DiscountSpec::percent('20', 'TWENTY'));
+
+    $accruer = app(ChargeAccruer::class);
+    $price = $item->price;
+    $period = $price->recurrence()->period($item->fresh()->current_period->end);
+    $sum = fn (array $lines): array => array_map(fn ($m): int => $m->getMinorAmount()->toInt(), $lines);
+    $spent = [];
+    $queried = $sum($accruer->windowLines(SubscriptionItem::find($item->id), $price, $price->amountFor(1.0), $period, $period, null, $spent));
+
+    $loaded = SubscriptionItem::with(['price', 'options', 'addons.price', 'discounts', 'subscription'])->find($item->id);
+    $spent = [];
+    DB::enableQueryLog();
+    $lines = $sum($accruer->windowLines($loaded, $price, $price->amountFor(1.0), $period, $period, null, $spent, loaded: true));
+    $reads = collect(DB::getQueryLog())->pluck('query')
+        ->filter(fn (string $sql) => str_contains($sql, 'meteric_addons') || str_contains($sql, 'meteric_discounts'));
+
+    expect($lines)->toBe($queried)
+        ->and(array_sum($lines))->toBe(2800)
+        ->and($reads)->toBeEmpty();
+});

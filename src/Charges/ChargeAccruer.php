@@ -189,12 +189,14 @@ final class ChargeAccruer
      * and addons, then each discount off what they came to. Writes nothing; a
      * discount that would spend a term is counted in $spent, and one whose
      * terms $spent has used up is left out. $discounts false leaves every
-     * discount out, as for a term opening after they end.
+     * discount out, as for a term opening after they end. $loaded reads the
+     * item's loaded `addons` and `discounts` relations where present, so a
+     * quote over many items can eager load them; billing leaves it off.
      *
      * @param  array<string,int>  $spent
      * @return list<Money>
      */
-    public function windowLines(SubscriptionItem $item, Price $term, Money $full, Period $period, Period $window, ?\Closure $allowance, array &$spent, bool $discounts = true): array
+    public function windowLines(SubscriptionItem $item, Price $term, Money $full, Period $period, Period $window, ?\Closure $allowance, array &$spent, bool $discounts = true, bool $loaded = false): array
     {
         $rule = $term->recurrence();
         $whole = $window->start->equalTo($period->start) && $window->end->equalTo($period->end)
@@ -204,12 +206,12 @@ final class ChargeAccruer
 
         $base = $share === null ? $full : $share($full);
         $lines = $base->isZero() ? [] : [$base];
-        foreach ($this->extraAmounts($item, $term, $full, $share) as ['amount' => $amount]) {
+        foreach ($this->extraAmounts($item, $term, $full, $share, $loaded) as ['amount' => $amount]) {
             $lines[] = $amount;
         }
 
         $remaining = $discounts ? array_sum(array_map(fn (Money $m): int => $m->getMinorAmount()->toInt(), $lines)) : 0;
-        foreach ($this->discountOffs($item, $remaining, $period, true, $allowance, $spent) as ['off' => $off]) {
+        foreach ($this->discountOffs($item, $remaining, $period, true, $allowance, $spent, loaded: $loaded) as ['off' => $off]) {
             if ($off > 0) {
                 $lines[] = Money::ofMinor(-$off, $full->getCurrency());
             }
@@ -518,14 +520,14 @@ final class ChargeAccruer
      *
      * @return list<array{amount:Money,option?:ItemOption,addon?:Addon,relative?:bool}>
      */
-    private function extraAmounts(SubscriptionItem $item, Price $term, Money $base, ?\Closure $share): array
+    private function extraAmounts(SubscriptionItem $item, Price $term, Money $base, ?\Closure $share, bool $loaded = false): array
     {
         $extras = [];
 
         foreach ($this->optionAmounts($item, $term) as ['option' => $option, 'amount' => $amount]) {
             $extras[] = ['option' => $option, 'amount' => $share === null ? $amount : $share($amount)];
         }
-        foreach ($this->addonAmounts($item, $base, $term) as ['addon' => $addon, 'amount' => $amount, 'relative' => $relative]) {
+        foreach ($this->addonAmounts($item, $base, $term, $loaded) as ['addon' => $addon, 'amount' => $amount, 'relative' => $relative]) {
             $extras[] = ['addon' => $addon, 'relative' => $relative, 'amount' => $share === null ? $amount : $share($amount)];
         }
 
@@ -638,12 +640,13 @@ final class ChargeAccruer
      * the terms the earlier ones used. $allowance scales a fixed discount to
      * the share of $context that runs when the period ends early. $taken is
      * what each discount took off in $context that no charge records yet.
+     * $loaded reads a loaded `discounts` relation, as only a quote may.
      *
      * @param  array<string,int>  $spent
      * @param  array<string,int>  $taken
      * @return list<array{discount:Discount,off:int,spends:bool}>
      */
-    private function discountOffs(SubscriptionItem $item, int $remaining, Period $context, bool $opens, ?\Closure $allowance, array &$spent, array $taken = []): array
+    private function discountOffs(SubscriptionItem $item, int $remaining, Period $context, bool $opens, ?\Closure $allowance, array &$spent, array $taken = [], bool $loaded = false): array
     {
         if ($remaining <= 0) {
             return [];
@@ -652,13 +655,18 @@ final class ChargeAccruer
         $currency = $item->subscription->currency;
         $offs = [];
 
-        $discounts = Models::query(Discount::class)
-            ->where('item_id', $item->id)
-            ->where('state', '<>', DiscountState::Canceled->value)
-            ->forTarget(DiscountTarget::Line)
-            ->orderBy('created_at')
-            ->orderBy('id')
-            ->get();
+        $discounts = $loaded && $item->relationLoaded('discounts')
+            ? $item->discounts
+                ->filter(fn (Discount $discount): bool => $discount->state !== DiscountState::Canceled && $discount->target === DiscountTarget::Line)
+                ->sortBy([['created_at', 'asc'], ['id', 'asc']])
+                ->values()
+            : Models::query(Discount::class)
+                ->where('item_id', $item->id)
+                ->where('state', '<>', DiscountState::Canceled->value)
+                ->forTarget(DiscountTarget::Line)
+                ->orderBy('created_at')
+                ->orderBy('id')
+                ->get();
 
         foreach ($discounts as $discount) {
             $prior = Models::query(Charge::class)
