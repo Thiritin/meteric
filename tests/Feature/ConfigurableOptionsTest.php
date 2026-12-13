@@ -223,6 +223,18 @@ it('carries an option description into its display', function () {
         ->and(ProductOption::create(['product_id' => $base->product_id, 'key' => 'cpu', 'type' => OptionType::Choice->value])->toDisplay()['description'])->toBeNull();
 });
 
+it('keeps host-app metadata on an option and in its display', function () {
+    $base = optBasePrice();
+    $option = ProductOption::create([
+        'product_id' => $base->product_id, 'key' => 'ram_boost', 'type' => OptionType::Choice->value,
+        'metadata' => ['icon' => 'memory-stick'],
+    ]);
+
+    expect($option->fresh()->metadata)->toBe(['icon' => 'memory-stick'])
+        ->and($option->toDisplay()['metadata'])->toBe(['icon' => 'memory-stick'])
+        ->and(ProductOption::create(['product_id' => $base->product_id, 'key' => 'cpu', 'type' => OptionType::Choice->value])->fresh()->metadata)->toBe([]);
+});
+
 it('stores a raw value and a display label on the picked option', function () {
     $acc = optAccount();
     $base = optBasePrice();

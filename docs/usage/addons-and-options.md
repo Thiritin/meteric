@@ -363,7 +363,9 @@ front, so checkout reads a menu instead of hardcoding keys and prices.
 
 `ProductOption` is a configurable option a product offers (`key`, `label`,
 `description`, `type`, `required`, `min_qty`, `max_qty`, `sort`). The description is
-customer-facing text shown under the label, and `null` when none is set. Its `values()` are
+customer-facing text shown under the label, and `null` when none is set. `metadata` is a
+JSON object meteric never reads, for the host app's own data about the option, such as an
+icon to show beside it; it defaults to `{}`. Its `values()` are
 `ProductOptionValue` rows (`value`, `label`, `price_id`), each pointing at a
 `Price`, so per-term, tiered, and setup pricing come for free. `Product::options()`
 lists them.
@@ -416,8 +418,8 @@ $catalog = $product->optionCatalog(qty: 8);  // price quantity options at 8
 return response()->json($catalog);
 ```
 
-Each option entry carries `key`, `label`, `description`, `type`, `required`, `min`, `max`, and
-`values[]`. Each value carries `value`, `label`, `amount_minor`, `amount`
+Each option entry carries `key`, `label`, `description`, `type`, `required`, `min`, `max`,
+`metadata`, and `values[]`. Each value carries `value`, `label`, `amount_minor`, `amount`
 (string), `currency`, `interval`, `pricing_model`, `included_qty`, `block_size`,
 `tiers`, and `setup_fee_minor`, enough for the client to recompute the price as
 the quantity changes. With a term, `amount_minor`, `interval` and

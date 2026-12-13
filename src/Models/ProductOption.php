@@ -22,6 +22,7 @@ use Meteric\Support\Models;
  * @property bool $active
  * @property ?float $min_qty
  * @property ?float $max_qty
+ * @property array $metadata
  */
 class ProductOption extends MetericModel
 {
@@ -31,7 +32,7 @@ class ProductOption extends MetericModel
 
     protected $guarded = [];
 
-    protected $attributes = ['active' => true];
+    protected $attributes = ['active' => true, 'metadata' => '{}'];
 
     protected function casts(): array
     {
@@ -42,6 +43,7 @@ class ProductOption extends MetericModel
             'min_qty' => 'float',
             'max_qty' => 'float',
             'sort' => 'integer',
+            'metadata' => 'array',
         ];
     }
 
@@ -83,6 +85,7 @@ class ProductOption extends MetericModel
             'required' => $this->required,
             'min' => $this->min_qty,
             'max' => $this->max_qty,
+            'metadata' => $this->metadata,
             'values' => $this->activeValues()->map(fn (ProductOptionValue $v): array => $v->toDisplay($qty, $term))->all(),
         ];
     }
