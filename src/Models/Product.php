@@ -217,9 +217,13 @@ class Product extends MetericModel
                 ->where('purpose', $purpose->value)
                 ->get();
 
+        // sortBy builds each key once; a comparator would cast valid_from on every comparison.
         return $prices
-            ->sort(fn (Price $a, Price $b): int => [$b->valid_from, $a->minimum_term_periods ?? -1, $a->id]
-                <=> [$a->valid_from, $b->minimum_term_periods ?? -1, $b->id])
+            ->sortBy(fn (Price $p): array => [
+                $p->valid_from ? -$p->valid_from->getPreciseTimestamp() : PHP_INT_MAX,
+                $p->minimum_term_periods ?? -1,
+                $p->id,
+            ])
             ->values();
     }
 
