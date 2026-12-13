@@ -599,6 +599,9 @@ custom Eloquent cast (`MoneyCast`). Ranges cast to a `Period` value object
   `origin_*`, `billable_*`) are plain `varchar` on both halves, so a host PK of
   any type (uuid, bigint, ulid) stores as text. There is no config key for the
   morph key type.
+- Every foreign key column leads an index, since Postgres does not create one
+  for the constraint. `customer_*` on invoices and orders is indexed as a pair,
+  with `issued_at` on invoices so a customer's invoices come back in date order.
 - Enums are `varchar` + a named CHECK constraint generated from the PHP backed
   enum (`Meteric\Support\Pg::enumCheck`) — no native `CREATE TYPE`, so no
   `ALTER TYPE ... ADD VALUE`. Widening an enum means adding the case in PHP and
