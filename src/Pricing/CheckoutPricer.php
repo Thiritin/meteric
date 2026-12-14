@@ -112,6 +112,19 @@ final class CheckoutPricer
 
         $label = $row['label'] ?? $price->product->name ?? 'Item';
 
+        // One line per addon and option, as the invoice carries them.
+        $extraLines = [];
+
+        foreach ($addons as $i => $addon) {
+            $extraLines[] = $this->extraLine($row['addons'][$i]['price']->product->name ?? 'Addon', LineKind::Addon, $addon, $covers, $terms);
+        }
+
+        foreach ($options as $option) {
+            $extraLines[] = $this->extraLine($option['label'] ?? ucfirst($option['key']), LineKind::Option, $option, $covers, $terms);
+        }
+
+        $baseParts = $this->inArrears($price) ? [] : [$dueNow];
+
         $discounts = $this->priceDiscounts($row['discounts'] ?? [], $rowDueNow, $rowSetup, $recurring, $price, $ongoing, $terms);
 
         return new PricedRow(
@@ -131,7 +144,8 @@ final class CheckoutPricer
                 'options' => $options,
                 'discounts' => $discounts['frozen'],
             ],
-            line: new QuoteLine($label, $kind, $qty, $rowDueNow, $this->taxOn($dueParts, $terms), covers: $covers),
+            line: new QuoteLine($label, $kind, $qty, $this->sum($baseParts, $terms), $this->taxOn($baseParts, $terms), covers: $covers),
+            extraLines: array_values(array_filter($extraLines)),
             dueNow: $rowDueNow->plus($rowSetup)->minus($discounts['off']),
             recurring: $recurring,
             interval: $price->isRecurring() ? $price->interval?->value : null,
@@ -156,6 +170,14 @@ final class CheckoutPricer
     private function amounts(array $extras, string $key, CheckoutTerms $terms): array
     {
         return array_map(fn (array $extra): Money => Money::ofMinor($extra[$key], $terms->currency), $extras);
+    }
+
+    /** @param array{quantity:float,amount_minor:int} $extra */
+    private function extraLine(string $label, LineKind $kind, array $extra, ?Period $covers, CheckoutTerms $terms): ?QuoteLine
+    {
+        $amount = Money::ofMinor($extra['amount_minor'], $terms->currency);
+
+        return $amount->isZero() ? null : new QuoteLine($label, $kind, (float) $extra['quantity'], $amount, $this->taxOn([$amount], $terms), covers: $covers);
     }
 
     /** @param list<Money> $parts */
@@ -278,6 +300,7 @@ final class CheckoutPricer
         $lines = [];
         foreach ($rows as $row) {
             $lines[] = $row->line;
+            array_push($lines, ...$row->extraLines);
             if ($row->setupLine !== null) {
                 $lines[] = $row->setupLine;
                 $setup = $setup->plus($row->setupLine->amount);

@@ -79,8 +79,10 @@ Tax is calculated and rounded on each part of a row, then summed: the base price
 each addon, each option, each setup fee and each discount. The invoice carries
 one line per part, so the quoted total, the amount charged and the invoice total
 are the same to the cent. At 19%, parts of €3.71, €1.71 and €0.71 carry €0.70,
-€0.32 and €0.13 of tax and total €7.28. A quote line groups parts, so its
-`tax_minor` can differ by a cent from the rate applied to its `amount_minor`.
+€0.32 and €0.13 of tax and total €7.28. The quote lists the same parts: one
+line for the base price, one of kind `addon` per addon and one of kind `option`
+per option, each with its own `amount_minor` and `tax_minor`. A part that costs
+nothing has no line.
 
 ## Postpaid lines
 

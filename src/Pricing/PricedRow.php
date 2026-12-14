@@ -17,6 +17,7 @@ final readonly class PricedRow
     /**
      * @param  array<string,mixed>  $content
      * @param  list<QuoteLine>  $discountLines
+     * @param  list<QuoteLine>  $extraLines
      */
     public function __construct(
         public array $content,
@@ -33,5 +34,6 @@ final readonly class PricedRow
         public ?CarbonImmutable $discountUntil = null,
         public bool $discountOpenEnded = false,
         public ?Money $recurringTax = null,
+        public array $extraLines = [],
     ) {}
 }

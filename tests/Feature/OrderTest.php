@@ -380,7 +380,10 @@ it('quotes the full basket without persisting and create freezes the same figure
         ->and($quote->setupTotal()->getMinorAmount()->toInt())->toBe(2800)
         ->and($quote->dueNowTax->isPositive())->toBeTrue()
         ->and($quote->recurringTotal->getMinorAmount()->toInt())->toBe(1600)
-        ->and($quote->toArray()['due_now']['setup_minor'])->toBe(2800);
+        ->and($quote->toArray()['due_now']['setup_minor'])->toBe(2800)
+        ->and(array_map(fn (array $line) => [$line['label'], $line['kind'], $line['amount_minor']], $quote->toArray()['lines']))->toBe([
+            ['srv1', 'recurring', 1000], [orderRelativeAddonPrice(20)->product->name, 'addon', 200], ['Extra IPs', 'option', 400], ['srv1 setup', 'setup', 2800],
+        ]);
 
     $order = $basket()->create();
 
