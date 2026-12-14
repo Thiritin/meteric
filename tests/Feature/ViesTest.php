@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Illuminate\Support\Facades\Http;
+use Meteric\Exceptions\ViesRequestFailed;
 use Meteric\Facades\Meteric;
 use Meteric\Tax\Vies\Vies;
 
@@ -41,6 +42,13 @@ it('reports an invalid vat id', function () {
     $r = Meteric::viesCheck('DE', '000');
 
     expect($r->valid)->toBeFalse()->and($r->detailsMatch())->toBeFalse();
+});
+
+it('throws when vies answers without a verdict', function () {
+    Http::fake(['*/check-vat-number' => Http::response(['actionSucceed' => false, 'errorWrappers' => [['error' => 'INVALID_REQUESTER_INFO']]], 200)]);
+
+    expect(fn () => Meteric::viesCheck('DE', '123456789'))
+        ->toThrow(fn (ViesRequestFailed $e) => expect($e->error)->toBe('INVALID_REQUESTER_INFO'));
 });
 
 it('uses the configured requester by default and lets a call override it', function () {

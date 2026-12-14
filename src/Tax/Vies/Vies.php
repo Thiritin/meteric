@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Meteric\Tax\Vies;
 
 use Illuminate\Support\Facades\Http;
+use Meteric\Exceptions\ViesRequestFailed;
 
 /**
  * Qualified VIES (VAT Information Exchange System) client. Calls the EU VIES REST
@@ -41,6 +42,11 @@ final class Vies
         ], fn ($v): bool => $v !== null && $v !== '');
 
         $res = Http::acceptJson()->post($this->baseUrl.'/check-vat-number', $body)->throw()->json();
+
+        // VIES reports its own failures with HTTP 200 and no `valid` key.
+        if (! is_array($res) || ! array_key_exists('valid', $res)) {
+            throw new ViesRequestFailed((string) ($res['errorWrappers'][0]['error'] ?? 'UNKNOWN'));
+        }
 
         return new ViesResult(
             valid: (bool) ($res['valid'] ?? false),

@@ -135,10 +135,18 @@ Trader fields are optional: omit them to get a plain valid/invalid result. The
 `requester` defaults to `config('meteric.tax.vies_requester')`
 (`METERIC_VIES_REQUESTER_COUNTRY` / `METERIC_VIES_REQUESTER_VAT`), so you set your
 own VAT id once and omit it per call; a per-call `requester` overrides it. The
+requester number goes without its country prefix (`123456789`, with `DE` as the
+country); VIES refuses a prefixed one. The
 endpoint is `config('meteric.tax.vies_base_url')` (the EU VIES REST API by
 default). Tax computation does not depend on this call; it is for the warning and
 the record. The host writes `b2b` and `vat_id` to the account's `tax_profile` once
 it accepts the id, and that is what an invoice is taxed on.
+
+VIES reports its own failures (a member state that is down, a refused requester)
+with HTTP 200 and no verdict. `viesCheck()` throws `ViesRequestFailed` for those,
+with VIES's code in `$error`, and a transport failure throws the HTTP client's
+exception. `valid === false` therefore always means VIES looked the number up and
+refused it.
 
 ## Keeping EU rates current
 

@@ -408,4 +408,5 @@ Qualified VIES check: validates an EU VAT id and, when `$trader` details are
 passed, returns VIES's registered name and address plus per-field match flags for
 a "details do not match" warning. The `consultationNumber` is your audit
 reference. Tax computation runs the resolvers' own VIES check; this one is for
-the UI warning and the record. See [Tax](/usage/tax).
+the UI warning and the record. Throws `ViesRequestFailed` when VIES answers
+without a verdict. See [Tax](/usage/tax).

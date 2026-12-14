@@ -109,6 +109,7 @@ return [
 
         // Your own VAT id, sent with a qualified VIES check so VIES returns a
         // consultation number (an audit receipt). A per-call requester overrides.
+        // The number goes without its country prefix; VIES refuses a prefixed one.
         'vies_requester' => [
             'country_code' => env('METERIC_VIES_REQUESTER_COUNTRY'),
             'vat_number' => env('METERIC_VIES_REQUESTER_VAT'),
