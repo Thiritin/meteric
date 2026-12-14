@@ -430,10 +430,10 @@ final class Meteric
         return app(SubscriptionManager::class)->renew($sub, $at, $late);
     }
 
-    /** Bill one item a bespoke amount instead of its product's published price. */
-    public function overridePrice(SubscriptionItem $item, int $amountMinor): SubscriptionItem
+    /** Bill one item a bespoke amount (and, on a usage price, unit rate) instead of its product's published price. */
+    public function overridePrice(SubscriptionItem $item, int $amountMinor, ?string $unitRate = null, ?string $usagePercent = null): SubscriptionItem
     {
-        return app(SubscriptionManager::class)->overridePrice($item, $amountMinor);
+        return app(SubscriptionManager::class)->overridePrice($item, $amountMinor, $unitRate, $usagePercent);
     }
 
     /**
@@ -644,9 +644,9 @@ final class Meteric
     }
 
     /** Select a catalog product-option value (resolves its price + bounds). */
-    public function chooseOption(SubscriptionItem $item, ProductOptionValue $value, float $qty = 1, ?CarbonImmutable $at = null, ?DowngradePolicy $downgrade = null): ItemOption
+    public function chooseOption(SubscriptionItem $item, ProductOptionValue $value, float $qty = 1, ?CarbonImmutable $at = null, ?DowngradePolicy $downgrade = null, ?int $overrideMinor = null): ItemOption
     {
-        return app(ItemManager::class)->chooseOption($item, $value, $qty, $at, $downgrade);
+        return app(ItemManager::class)->chooseOption($item, $value, $qty, $at, $downgrade, $overrideMinor);
     }
 
     /** The current billing cycle window for an item (query your usage API for this range). */

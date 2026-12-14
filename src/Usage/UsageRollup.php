@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Meteric\Usage;
 
+use Brick\Math\BigDecimal;
+use Brick\Math\RoundingMode;
 use Brick\Money\Money;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Collection;
@@ -94,7 +96,7 @@ final class UsageRollup
                     'description' => sprintf("%s: %s %s\n%s", ucfirst($dimension->key), $this->trim($used), $dimension->unit, $period->label()),
                     'quantity' => $dimension->billedUnits($used),  // blocks when block_size set, else overage units
                     'unit' => $dimension->unit,                    // GB, hours, ...
-                    'unit_rate' => $dimension->unitRate(),
+                    'unit_rate' => $this->unitRate($item, $dimension),
                     'amount_minor' => $amount->getMinorAmount()->toInt(),
                     'currency' => $dimension->currency,
                     'covers' => $period,
@@ -150,7 +152,7 @@ final class UsageRollup
             ->orderBy('occurred_at')
             ->get();
         $used = $this->aggregate($all->pluck('quantity')->all(), $dimension->aggregation);
-        $amount = $dimension->amountFor($used)->getMinorAmount()->toInt() - (int) $earlier->sum('amount_minor');
+        $amount = $this->charged($item, $dimension->amountFor($used))->getMinorAmount()->toInt() - (int) $earlier->sum('amount_minor');
 
         if ($amount <= 0) {
             Models::query(UsageRecord::class)->whereIn('id', $late->pluck('id'))->update(['charge_id' => $earlier->first()->id]);
@@ -166,7 +168,7 @@ final class UsageRollup
             'description' => sprintf("%s: %s %s\n%s", ucfirst($dimension->key), $this->trim($used), $dimension->unit, $period->label()),
             'quantity' => max(0.0, $dimension->billedUnits($used) - (float) $earlier->sum('quantity')),
             'unit' => $dimension->unit,
-            'unit_rate' => $dimension->unitRate(),
+            'unit_rate' => $this->unitRate($item, $dimension),
             'amount_minor' => $amount,
             'currency' => $dimension->currency,
             'covers' => $period,
@@ -226,11 +228,31 @@ final class UsageRollup
                 'dimension' => $dimension,
                 'records' => $records,
                 'used' => $used,
-                'amount' => $dimension->amountFor($used),
+                'amount' => $this->charged($item, $dimension->amountFor($used)),
             ];
         }
 
         return $rated;
+    }
+
+    /** A rated amount at the share of usage the item's price pays (`Price::override()`). */
+    private function charged(SubscriptionItem $item, Money $amount): Money
+    {
+        $percent = $item->price?->usagePercent();
+
+        return $percent === null ? $amount : $amount->multipliedBy(BigDecimal::of($percent)->dividedBy(100, 10), RoundingMode::HALF_UP);
+    }
+
+    /** The dimension's unit rate at the share of usage the item's price pays. */
+    private function unitRate(SubscriptionItem $item, MeterDimension $dimension): ?string
+    {
+        $rate = $dimension->unitRate();
+        $percent = $item->price?->usagePercent();
+        if ($rate === null || $percent === null) {
+            return $rate;
+        }
+
+        return (string) BigDecimal::of($rate)->multipliedBy($percent)->dividedBy(100, 8, RoundingMode::HALF_UP);
     }
 
     /** Whether the bound UsageGate lets the item's usage be charged. */

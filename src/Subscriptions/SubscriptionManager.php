@@ -286,9 +286,8 @@ final class SubscriptionManager
         }
 
         $item->forceFill([
-            'price_id' => $price->id,
+            ...$price->placement(),
             'product_id' => $price->product_id,
-            'price_override_id' => null,
             'pending_change' => null,
             // A recommitment replaces the term agreed at signup with the new price's, counted from here.
             ...(($change['recommit'] ?? false) ? [
@@ -379,14 +378,18 @@ final class SubscriptionManager
         return $this->onExtras($item, $this->extrasOnTerm($item, $term), $read);
     }
 
-    /** @param  array{addons: array<int|string, Price>, options: array<int|string, Price>}  $extras */
+    /**
+     * An extra that moves to another price drops its override, as the item does.
+     *
+     * @param  array{addons: array<int|string, Price>, options: array<int|string, Price>}  $extras
+     */
     private function moveExtras(SubscriptionItem $item, array $extras): void
     {
         foreach ($extras['addons'] as $id => $price) {
-            Models::query(Addon::class)->whereKey($id)->update(['price_id' => $price->id]);
+            Models::query(Addon::class)->whereKey($id)->where('price_id', '!=', $price->id)->update(['price_id' => $price->id, 'price_override_id' => null]);
         }
         foreach ($extras['options'] as $id => $price) {
-            Models::query(ItemOption::class)->whereKey($id)->update(['price_id' => $price->id]);
+            Models::query(ItemOption::class)->whereKey($id)->where('price_id', '!=', $price->id)->update(['price_id' => $price->id, 'price_override_id' => null]);
         }
         $item->unsetRelation('options');
     }
@@ -447,6 +450,8 @@ final class SubscriptionManager
      * from the renewal the change lands at. It needs a deferred change, and it
      * lets a cheaper plan inside the term through when the new term ends no
      * earlier than the current one.
+     * An override price (`Price::override()`) as $newPrice is prorated and
+     * billed at its own amount, and the item keeps it after the change.
      */
     public function changePlan(SubscriptionItem $item, Price $newPrice, ?DowngradePolicy $downgrade = null, ?UpgradePolicy $upgrade = null, ?CarbonImmutable $at = null, ?DiscountsOnSwitch $discounts = null, bool $recommit = false): SubscriptionItem
     {
@@ -479,9 +484,8 @@ final class SubscriptionManager
                 // to another price drops it rather than carrying a bespoke amount
                 // onto a plan nobody agreed it for.
                 $item->forceFill([
-                    'price_id' => $newPrice->id,
+                    ...$newPrice->placement(),
                     'product_id' => $newPrice->product_id,
-                    'price_override_id' => null,
                     'pending_change' => null,
                 ])->save();
                 $item->refresh();
@@ -582,7 +586,9 @@ final class SubscriptionManager
     private function deferChange(SubscriptionItem $item, Price $newPrice, ?DiscountsOnSwitch $discounts = null, bool $recommit = false): SubscriptionItem
     {
         $this->extrasOnTerm($item, $newPrice);
+        $newPrice->placement();
 
+        // An override's own id, so the change lands on it.
         $item->forceFill(['pending_change' => [
             'price_id' => $newPrice->id,
             'apply_at' => $item->current_period?->end?->toIso8601String(),
@@ -646,14 +652,14 @@ final class SubscriptionManager
     /**
      * Put the item on $newPrice now. The override belongs to the price it was
      * set against, so it is dropped rather than carried onto a plan nobody
-     * agreed it for, and a deferred change still queued is superseded.
+     * agreed it for, unless $newPrice is an override of its own, and a
+     * deferred change still queued is superseded.
      */
     private function movePrice(SubscriptionItem $item, Price $newPrice): void
     {
         $item->forceFill([
-            'price_id' => $newPrice->id,
+            ...$newPrice->placement(),
             'product_id' => $newPrice->product_id,
-            'price_override_id' => null,
             'pending_change' => null,
         ])->save();
     }
@@ -1068,13 +1074,13 @@ final class SubscriptionManager
      * Overriding twice replaces the amount and leaves the previous override row
      * in place: an invoice line written against it has to keep resolving.
      */
-    public function overridePrice(SubscriptionItem $item, int $amountMinor): SubscriptionItem
+    public function overridePrice(SubscriptionItem $item, int $amountMinor, ?string $unitRate = null, ?string $usagePercent = null): SubscriptionItem
     {
         $base = $item->price()->first()
             ?? throw new \InvalidArgumentException('That item has no price to override.');
 
-        return DB::transaction(function () use ($item, $base, $amountMinor): SubscriptionItem {
-            $item->forceFill(['price_override_id' => $base->asOverride($amountMinor)->id])->save();
+        return DB::transaction(function () use ($item, $base, $amountMinor, $unitRate, $usagePercent): SubscriptionItem {
+            $item->forceFill(['price_override_id' => $base->asOverride($amountMinor, $unitRate, $usagePercent)->id])->save();
 
             return $item->refresh();
         });
@@ -1201,9 +1207,8 @@ final class SubscriptionManager
             }
 
             $item->forceFill([
-                'price_id' => $newPrice->id,
+                ...$newPrice->placement(),
                 'product_id' => $newPrice->product_id,
-                'price_override_id' => null,
                 'pending_change' => null,
             ])->save();
             $this->moveExtras($item, $extras);

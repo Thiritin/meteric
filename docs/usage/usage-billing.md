@@ -182,6 +182,9 @@ $charges = Meteric::rollupUsage($item, $period);
    subtracted, cap applied) and stamps the records with the charge id. The line
    is titled with the product the dimension belongs to, so hours run before a
    plan change keep the old plan's name.
+   An item whose price is an override with a usage percent
+   ([price overrides](products-and-prices.md#price-overrides-one-item-a-bespoke-amount))
+   pays that share of the amount, and its line's unit rate is scaled to match.
 
 It returns the charges it created. The reservation is the same GiST-guarded
 mechanism that makes [renewal](/usage/subscriptions#renew) idempotent, so a

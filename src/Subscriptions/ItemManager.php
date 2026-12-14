@@ -49,7 +49,8 @@ final class ItemManager
      * value is returned by credit note. Under Discard the swap is settled as one
      * difference, as an option change is: the new member is charged only what
      * it costs above the one it replaces for the rest of the cycle, and a
-     * cheaper member costs nothing until the renewal.
+     * cheaper member costs nothing until the renewal. An override price
+     * (`Price::override()`) books the addon at its amount.
      */
     public function addAddon(SubscriptionItem $item, Price $price, ?string $group = null, float $qty = 1, ?CarbonImmutable $at = null, ?DowngradePolicy $downgrade = null): Addon
     {
@@ -78,7 +79,7 @@ final class ItemManager
             $addon = Models::query(Addon::class)->create([
                 'item_id' => $item->id,
                 'product_id' => $price->product_id,
-                'price_id' => $price->id,
+                ...$price->placement(),
                 'group_key' => $group,
                 'quantity' => $qty,
                 'state' => ItemState::Active,
@@ -215,7 +216,7 @@ final class ItemManager
 
             $option = Models::query(ItemOption::class)->updateOrCreate(
                 ['item_id' => $item->id, 'key' => $key],
-                ['type' => $type, 'value' => $value, 'label' => $label, 'price_id' => $price?->id, 'quantity' => $qty, 'min_qty' => $min, 'max_qty' => $max],
+                ['type' => $type, 'value' => $value, 'label' => $label, ...($price?->placement() ?? ['price_id' => null, 'price_override_id' => null]), 'quantity' => $qty, 'min_qty' => $min, 'max_qty' => $max],
             );
 
             // One-time setup fee, charged once when the option is first added.
@@ -276,17 +277,19 @@ final class ItemManager
     /**
      * Select a catalog option value (dropdown/radio/quantity/toggle). Resolves
      * the option's key, type, bounds, and the value's Price, then sets it.
+     * $overrideMinor bills that amount per period of the value's price instead.
      */
-    public function chooseOption(SubscriptionItem $item, ProductOptionValue $value, float $qty = 1, ?CarbonImmutable $at = null, ?DowngradePolicy $downgrade = null): ItemOption
+    public function chooseOption(SubscriptionItem $item, ProductOptionValue $value, float $qty = 1, ?CarbonImmutable $at = null, ?DowngradePolicy $downgrade = null, ?int $overrideMinor = null): ItemOption
     {
         $option = $value->option;
+        $price = $value->priceFor($item->price);
         if (! $value->isBookable()) {
             throw new CatalogRowInactive("Option {$option->key} value {$value->value} is no longer offered.");
         }
 
         return $this->setOption(
             $item, $option->key, $value->value, $option->type->value,
-            $value->priceFor($item->price), $qty, $at, $option->min_qty, $option->max_qty, $value->label ?? $value->value, $downgrade,
+            $overrideMinor === null ? $price : $price?->override($overrideMinor), $qty, $at, $option->min_qty, $option->max_qty, $value->label ?? $value->value, $downgrade,
         );
     }
 

@@ -302,7 +302,7 @@ final class OrderManager
         }
 
         $covers = $this->itemPeriod($price, $order, $signup);
-        $override = isset($content['price_override_minor']) ? $price->asOverride((int) $content['price_override_minor']) : null;
+        $override = $this->overrideFrom($price, $content);
 
         $item = Models::query(SubscriptionItem::class)->create([
             'subscription_id' => $sub->id,
@@ -343,7 +343,7 @@ final class OrderManager
             $addonModel = Models::query(Addon::class)->create([
                 'item_id' => $item->id,
                 'product_id' => $addon['product_id'],
-                'price_id' => $addon['price_id'],
+                ...$this->placementFrom($addon),
                 'group_key' => $addon['group_key'] ?? null,
                 'quantity' => $addon['quantity'],
                 'state' => ItemState::Active,
@@ -366,7 +366,7 @@ final class OrderManager
                 'type' => $opt['type'],
                 'value' => $opt['value'],
                 'label' => $opt['label'] ?? null,
-                'price_id' => $opt['price_id'] ?? null,
+                ...$this->placementFrom($opt),
                 'quantity' => $opt['quantity'],
                 'min_qty' => $opt['min_qty'] ?? null,
                 'max_qty' => $opt['max_qty'] ?? null,
@@ -444,6 +444,33 @@ final class OrderManager
         }
 
         return $this->itemPlan($price, $order, $signup)->ongoing;
+    }
+
+    /** The override row a frozen line bills instead of its catalog price, if it named one. */
+    private function overrideFrom(Price $price, array $content): ?Price
+    {
+        if (! isset($content['price_override_minor'])) {
+            return null;
+        }
+
+        return $price->asOverride(
+            (int) $content['price_override_minor'],
+            $content['price_override_unit_rate'] ?? null,
+            $content['price_override_usage_percent'] ?? null,
+        );
+    }
+
+    /**
+     * Price columns for an addon or option row from its frozen line.
+     *
+     * @return array{price_id:?string,price_override_id:?string}
+     */
+    private function placementFrom(array $content): array
+    {
+        $id = $content['price_id'] ?? null;
+        $price = $id === null ? null : Models::query(Price::class)->find($id);
+
+        return ['price_id' => $id, 'price_override_id' => $price === null ? null : $this->overrideFrom($price, $content)?->id];
     }
 
     private function itemPlan(Price $price, Order $order, CarbonImmutable $signup): BillingPlan

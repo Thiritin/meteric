@@ -43,7 +43,7 @@ final class CheckoutPricer
     ) {}
 
     /**
-     * @param  list<array{price:Price,qty:float,resource:?Model,label:?string,group:?string,addons:list<array{price:Price,group:?string,qty:float}>,options:list<array{key:string,value:string,type:string,price:?Price,qty:float,min:?float,max:?float,label:?string}>,discounts?:list<DiscountSpec>,override_minor?:int}>  $cart
+     * @param  list<array{price:Price,qty:float,resource:?Model,label:?string,group:?string,addons:list<array{price:Price,group:?string,qty:float}>,options:list<array{key:string,value:string,type:string,price:?Price,qty:float,min:?float,max:?float,label:?string}>,discounts?:list<DiscountSpec>,override_minor?:int,override_unit_rate?:?string,override_usage_percent?:?string}>  $cart
      */
     public function price(
         array $cart,
@@ -66,7 +66,7 @@ final class CheckoutPricer
      * Price one cart row: the frozen base amount plus its addons and options,
      * the display line with tax, and the deltas the cart totals fold up.
      *
-     * @param  array{price:Price,qty:float,resource:?Model,label:?string,group:?string,addons:list<array{price:Price,group:?string,qty:float}>,options:list<array{key:string,value:string,type:string,price:?Price,qty:float,min:?float,max:?float,label:?string}>,discounts?:list<DiscountSpec>,override_minor?:int}  $row
+     * @param  array{price:Price,qty:float,resource:?Model,label:?string,group:?string,addons:list<array{price:Price,group:?string,qty:float}>,options:list<array{key:string,value:string,type:string,price:?Price,qty:float,min:?float,max:?float,label:?string}>,discounts?:list<DiscountSpec>,override_minor?:int,override_unit_rate?:?string,override_usage_percent?:?string}  $row
      */
     private function priceRow(array $row, CheckoutTerms $terms): PricedRow
     {
@@ -75,9 +75,9 @@ final class CheckoutPricer
         $qty = $row['qty'];
         $override = $row['override_minor'] ?? null;
 
-        // An unsaved copy, so a quote persists nothing; the line keeps the catalog price's id.
+        // Unsaved, so a quote persists nothing; the line keeps the catalog price's id.
         if ($override !== null) {
-            $price = (clone $price)->forceFill(['amount_minor' => $override]);
+            $price = $price->override($override, $row['override_unit_rate'] ?? null, $row['override_usage_percent'] ?? null);
         }
 
         [$dueNow, $kind, $covers, $ongoing, $usage] = $this->priceBase($price, $qty, $terms);
@@ -117,8 +117,7 @@ final class CheckoutPricer
         return new PricedRow(
             content: [
                 'product_id' => $price->product_id,
-                'price_id' => $price->id,
-                'price_override_minor' => $override,
+                ...$this->priceKeys($price),
                 'quantity' => $qty,
                 'label' => $row['label'] ?? null,
                 'group' => $row['group'] ?? null,
@@ -408,7 +407,7 @@ final class CheckoutPricer
 
         return [
             'product_id' => $price->product_id,
-            'price_id' => $price->id,
+            ...$this->priceKeys($price),
             'group_key' => $addon['group'] ?? null,
             'quantity' => $qty,
             'amount_minor' => $dueNow->getMinorAmount()->toInt(),
@@ -438,12 +437,30 @@ final class CheckoutPricer
             'value' => $option['value'],
             'label' => $option['label'] ?? null,
             'type' => $option['type'],
-            'price_id' => $price?->id,
+            ...$this->priceKeys($price),
             'quantity' => $qty,
             'min_qty' => $option['min'] ?? null,
             'max_qty' => $option['max'] ?? null,
             'amount_minor' => $dueNow->getMinorAmount()->toInt(),
             'setup_minor' => $setup->getMinorAmount()->toInt(),
+        ];
+    }
+
+    /**
+     * The catalog price a line names, and the figures of the override it bills
+     * instead, if any. Materializing the line turns those into the override row.
+     *
+     * @return array{price_id:?string,price_override_minor:?int,price_override_unit_rate:?string,price_override_usage_percent:?string}
+     */
+    private function priceKeys(?Price $price): array
+    {
+        $override = $price?->isOverride() ?? false;
+
+        return [
+            'price_id' => $price?->catalogId(),
+            'price_override_minor' => $override ? (int) $price->amount_minor : null,
+            'price_override_unit_rate' => $override && $price->unit_rate !== null ? (string) $price->unit_rate : null,
+            'price_override_usage_percent' => $override ? $price->usagePercent() : null,
         ];
     }
 

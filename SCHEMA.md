@@ -223,6 +223,7 @@ CREATE TABLE meteric_subscription_items (
   subscription_id  uuid NOT NULL REFERENCES meteric_subscriptions(id) ON DELETE CASCADE,
   product_id       uuid NOT NULL REFERENCES meteric_products(id) ON DELETE RESTRICT,
   price_id         uuid NOT NULL REFERENCES meteric_prices(id) ON DELETE RESTRICT,
+  price_override_id uuid REFERENCES meteric_prices(id) ON DELETE RESTRICT, -- bills instead of price_id
   resource_type    text,                        -- morph → running resource
   resource_id      text,
   quantity         numeric(20,6) NOT NULL DEFAULT 1 CHECK (quantity >= 0),
@@ -252,6 +253,7 @@ CREATE TABLE meteric_addons (
   item_id   uuid NOT NULL REFERENCES meteric_subscription_items(id) ON DELETE CASCADE,
   product_id uuid NOT NULL REFERENCES meteric_products(id) ON DELETE RESTRICT,
   price_id  uuid NOT NULL REFERENCES meteric_prices(id) ON DELETE RESTRICT,
+  price_override_id uuid REFERENCES meteric_prices(id) ON DELETE RESTRICT, -- bills instead of price_id
   group_key text,                               -- e.g. 'ram'; one active per group
   quantity  numeric(20,6) NOT NULL DEFAULT 1,
   state     meteric_item_state NOT NULL DEFAULT 'active',
@@ -275,6 +277,7 @@ CREATE TABLE meteric_item_options (
   type      meteric_option_type NOT NULL,
   value     text NOT NULL,                      -- '16' | 'eu-central' | 'true'
   price_id  uuid REFERENCES meteric_prices(id) ON DELETE RESTRICT,
+  price_override_id uuid REFERENCES meteric_prices(id) ON DELETE RESTRICT, -- bills instead of price_id
   quantity  numeric(20,6) NOT NULL DEFAULT 1,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),

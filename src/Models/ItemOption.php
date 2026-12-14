@@ -7,6 +7,7 @@ namespace Meteric\Models;
 use Brick\Money\Money;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Meteric\Enums\OptionType;
+use Meteric\Models\Concerns\BillsPriceOverride;
 use Meteric\Support\Models;
 
 /**
@@ -21,6 +22,8 @@ use Meteric\Support\Models;
  */
 class ItemOption extends MetericModel
 {
+    use BillsPriceOverride;
+
     protected string $baseTable = 'item_options';
 
     protected $guarded = [];

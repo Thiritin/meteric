@@ -102,28 +102,78 @@ class Price extends MetericModel
      *
      * Everything else is copied deliberately - the product, the interval, the
      * billing mode, the purpose, the model - so an override behaves exactly as
-     * the price it replaces in every calculation that reads it. Only the amount
-     * differs, which is the whole point and the only thing that may.
+     * the price it replaces in every calculation that reads it. Only the amount,
+     * on a per-unit price the unit rate, and the share of metered usage the item
+     * pays differ, which is the whole point and the only thing that may.
      */
-    public function asOverride(int $amountMinor): Price
+    public function asOverride(int $amountMinor, ?string $unitRate = null, ?string $usagePercent = null): Price
     {
-        return static::query()->create([
-            ...$this->only([
+        return tap($this->override($amountMinor, $unitRate, $usagePercent))->save();
+    }
+
+    /**
+     * The same copy as `asOverride()`, unsaved. Pass it wherever a price is
+     * taken (an order line, an addon, an option, a plan change) and the row it
+     * lands on bills it; a quote prices it and persists nothing.
+     *
+     * A usage percent bills the item's rated usage at that share of what its
+     * meter dimensions charge ("80" for 80 %).
+     */
+    public function override(int $amountMinor, ?string $unitRate = null, ?string $usagePercent = null): Price
+    {
+        if ($amountMinor < 0) {
+            throw new \InvalidArgumentException('A price override cannot be negative.');
+        }
+
+        return static::query()->make([
+            // A price not read back since it was created lacks its column defaults.
+            ...array_filter($this->only([
                 'product_id', 'currency', 'unit_rate', 'purpose', 'pricing_model',
                 'interval', 'interval_count', 'billing_mode', 'setup_fee_minor',
                 'cap_minor', 'min_charge_minor', 'included_qty', 'block_size',
                 'percent', 'tiers', 'tax_inclusive', 'minimum_term_periods',
                 'cancel_notice_days',
-            ]),
+            ]), fn ($value) => $value !== null),
             'amount_minor' => $amountMinor,
+            ...($unitRate !== null ? ['unit_rate' => $unitRate] : []),
             'scope' => PriceScope::Override->value,
-            'metadata' => ['overrides_price_id' => $this->id],
+            'metadata' => [
+                'overrides_price_id' => $this->catalogId(),
+                ...($usagePercent !== null ? ['usage_percent' => $usagePercent] : []),
+            ],
         ]);
+    }
+
+    /** The share of rated usage an item on this price pays, in percent; null for all of it. */
+    public function usagePercent(): ?string
+    {
+        return $this->metadata['usage_percent'] ?? null;
     }
 
     public function isOverride(): bool
     {
         return $this->scope === PriceScope::Override;
+    }
+
+    /** The catalog price this one is, or overrides. */
+    public function catalogId(): ?string
+    {
+        return $this->isOverride() ? ($this->metadata['overrides_price_id'] ?? null) : $this->id;
+    }
+
+    /**
+     * The `price_id` and `price_override_id` a row billing this price carries.
+     * An unsaved override is saved here, the moment something bills it.
+     *
+     * @return array{price_id:?string,price_override_id:?string}
+     */
+    public function placement(): array
+    {
+        if ($this->isOverride() && ! $this->exists) {
+            $this->save();
+        }
+
+        return ['price_id' => $this->catalogId(), 'price_override_id' => $this->isOverride() ? $this->id : null];
     }
 
     /** @return BelongsTo<Product, $this> */

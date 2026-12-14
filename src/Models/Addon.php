@@ -6,6 +6,7 @@ namespace Meteric\Models;
 
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Meteric\Enums\ItemState;
+use Meteric\Models\Concerns\BillsPriceOverride;
 use Meteric\Support\Models;
 
 /**
@@ -20,6 +21,8 @@ use Meteric\Support\Models;
  */
 class Addon extends MetericModel
 {
+    use BillsPriceOverride;
+
     protected string $baseTable = 'addons';
 
     protected $guarded = [];

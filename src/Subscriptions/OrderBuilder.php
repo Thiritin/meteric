@@ -177,20 +177,26 @@ final class OrderBuilder
      * Bill the item most recently added at this amount per period instead of
      * its price's. The quote prices it so, and materializing the line gives the
      * item a price override, exactly as `Meteric::overridePrice()` would. The
-     * setup fee stays the price's own.
+     * setup fee stays the price's own. The unit rate and usage percent are
+     * those of `Price::override()`.
      */
-    public function overridePrice(int $amountMinor): self
+    public function overridePrice(int $amountMinor, ?string $unitRate = null, ?string $usagePercent = null): self
     {
         if ($amountMinor < 0) {
             throw new \InvalidArgumentException('A price override cannot be negative.');
         }
 
         $this->items[$this->currentKey()]['override_minor'] = $amountMinor;
+        $this->items[$this->currentKey()]['override_unit_rate'] = $unitRate;
+        $this->items[$this->currentKey()]['override_usage_percent'] = $usagePercent;
 
         return $this;
     }
 
-    /** Attach an addon to the item most recently added. */
+    /**
+     * Attach an addon to the item most recently added. An override price
+     * (`Price::override()`) books it at the override's amount.
+     */
     public function addon(Price $price, ?string $group = null, float $qty = 1): self
     {
         $this->items[$this->currentKey()]['addons'][] = ['price' => $price, 'group' => $group, 'qty' => $qty];
@@ -243,8 +249,9 @@ final class OrderBuilder
     /**
      * Select a catalog option value on the item most recently added. Reads the
      * key, type, bounds and price off the catalog and checks the quantity.
+     * An override amount bills the value at that instead of its price.
      */
-    public function chooseOption(ProductOptionValue $value, float $qty = 1): self
+    public function chooseOption(ProductOptionValue $value, float $qty = 1, ?int $overrideMinor = null): self
     {
         $option = $value->option;
         if (! $value->isBookable()) {
@@ -252,9 +259,11 @@ final class OrderBuilder
         }
         $this->guardBounds($option->key, $qty, $option->min_qty, $option->max_qty);
 
+        $price = $value->priceFor($this->items[$this->currentKey()]['price']);
+
         return $this->option(
             $option->key, $value->value, $option->type->value,
-            $value->priceFor($this->items[$this->currentKey()]['price']), $qty, $option->min_qty, $option->max_qty, $value->label ?? $value->value,
+            $overrideMinor === null ? $price : $price?->override($overrideMinor), $qty, $option->min_qty, $option->max_qty, $value->label ?? $value->value,
         );
     }
 

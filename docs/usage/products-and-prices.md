@@ -294,6 +294,37 @@ Meteric::clearPriceOverride($item);   // back to the product's price
 An order line can carry one from the start: `overridePrice()` on the order builder quotes
 the line at that amount and gives the item its override when the line materializes.
 
+Both take two optional figures beside the amount. `$unitRate` replaces a per-unit price's
+unit rate. `$usagePercent` bills the item's rated usage at that share of what its meter
+dimensions charge: `'80'` rates 25 GB at 0.50 as 10.00, and writes the usage line's unit rate
+as 0.40.
+
+```php
+Meteric::overridePrice($item, 600, usagePercent: '80');
+```
+
+### Booking at an override
+
+`Price::override($amountMinor, $unitRate, $usagePercent)` returns the same copy unsaved.
+Pass it wherever a price is taken and the row it lands on bills it:
+
+```php
+Meteric::addAddon($item, $ramPrice->override(250), 'ram', 2);
+Meteric::chooseOption($item, $value, 2, overrideMinor: 200);
+Meteric::changePlan($item, $biggerPrice->override(2000), upgrade: UpgradePolicy::Prorate);
+
+Meteric::createOrder()->account($account)
+    ->add($base)->overridePrice(800)
+    ->addon($ramPrice->override(250), 'ram', 2)
+    ->chooseOption($value, 2, 200);
+```
+
+A quote prices the copy and persists nothing. The row that bills it records the catalog
+price as `price_id` and the saved override as `price_override_id`, the same pair an item
+carries. Addons and options resolve `price` through the override as items do, so their
+renewals, proration and removal credits all use it. A plan change onto an override prorates
+against it and keeps it afterwards; a deferred change lands on it at the renewal.
+
 The override is **a price row of its own**, not an amount column on the item.
 `Price::asOverride()` copies the catalog price and changes one field, so the override
 carries the same product, currency, interval, billing mode, purpose and pricing model as
@@ -322,9 +353,11 @@ actually consulted - which is why `catalog()` exists as a query scope rather tha
 `where` clause copied around.
 
 **It resets on a plan change.** `price_id` still names the plan the item is on, and moving
-the item onto another price clears `price_override_id` beside it: `changePlan()`, a deferred
-change landing at renewal, and `switchTerm()` all clear it. An amount agreed against
-one plan does not silently follow the customer onto another.
+the item onto another catalog price clears `price_override_id` beside it: `changePlan()`, a
+deferred change landing at renewal, and `switchTerm()` all clear it, unless the new price
+passed is itself an override. An amount agreed against one plan does not silently follow the
+customer onto another. An addon or option the change moves onto another price drops its
+override the same way; one that stays on its price keeps it.
 
 **The override row is kept, never deleted.** Clearing an override drops the reference and
 leaves the price row in place, and the foreign key is `restrictOnDelete`. A charge or an
