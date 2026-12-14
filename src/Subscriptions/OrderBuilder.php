@@ -207,9 +207,10 @@ final class OrderBuilder
     /**
      * Book a catalog addon on the item most recently added: the addon's price is
      * resolved for that item's currency and term, its group key carried over,
-     * and the quantity checked against the catalog bounds.
+     * and the quantity checked against the catalog bounds. `$overrideMinor`
+     * bills it at that amount per unit instead of the resolved price's.
      */
-    public function bookAddon(ProductAddon $addon, float $qty = 1): self
+    public function bookAddon(ProductAddon $addon, float $qty = 1, ?int $overrideMinor = null): self
     {
         $term = $this->items[$this->currentKey()]['price'];
 
@@ -226,7 +227,7 @@ final class OrderBuilder
             throw new \InvalidArgumentException("Addon {$addon->addon->slug} has no {$term->currency} price for this term.");
         }
 
-        return $this->addon($price, $addon->group_key, $qty);
+        return $this->addon($overrideMinor === null ? $price : $price->override($overrideMinor), $addon->group_key, $qty);
     }
 
     /** Attach a configurable option to the item most recently added (value + label both frozen). */

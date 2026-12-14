@@ -15,6 +15,7 @@ use Meteric\Models\Charge;
 use Meteric\Models\MeterDimension;
 use Meteric\Models\Price;
 use Meteric\Models\Product;
+use Meteric\Models\ProductAddon;
 use Meteric\Models\ProductOption;
 use Meteric\Models\ProductOptionValue;
 use Meteric\Models\Subscription;
@@ -122,6 +123,24 @@ it('orders addons, options and the plan at overrides and materializes them', fun
         ->and(obJuly($item, LineKind::Recurring))->toBe(800)
         ->and((int) Charge::where('kind', LineKind::Addon->value)->whereRaw("lower(covers) = '2026-07-01 00:00:00+00'")->sum('amount_minor'))->toBe(500)
         ->and((int) Charge::where('kind', LineKind::Option->value)->whereRaw("lower(covers) = '2026-07-01 00:00:00+00'")->sum('amount_minor'))->toBe(400);
+});
+
+it('books a catalog addon on an order at an override amount', function () {
+    $base = obPrice(1000);
+    $ram = obPrice(400, null, 'addon');
+    $row = ProductAddon::create(['product_id' => $base->product_id, 'addon_product_id' => $ram->product_id, 'group_key' => 'ram']);
+
+    test()->travelTo(CarbonImmutable::parse('2026-06-01T00:00:00Z'));
+    $basket = fn () => Meteric::createOrder()->account(obAccount())->firstPeriod(FirstPeriodPolicy::FullPeriod)
+        ->add($base)->bookAddon($row, 2, 250);
+    $quote = $basket()->quote();
+    $order = $basket()->create();
+    $paid = Meteric::payOrder($order, Money::ofMinor($order->total_minor, 'EUR'), 'pi_1');
+    $item = Subscription::findOrFail($paid->subscription_id)->items()->first();
+
+    expect($quote->dueNowSubtotal->getMinorAmount()->toInt())->toBe(1000 + 500)
+        ->and($item->addons()->first()->price->amount_minor)->toBe(250)
+        ->and($item->addons()->first()->price_id)->toBe($ram->id);
 });
 
 it('rates usage at the share the override pays', function () {

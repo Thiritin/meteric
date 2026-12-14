@@ -57,7 +57,7 @@ provisioning (`'1024'`) and a display `label` (`'1 GB RAM'`) side by side.
 - `discount(DiscountSpec $spec)`: attach a discount to the current line. It is priced into the quote and frozen with the line, so the order total is already net of it; a line discount takes its share off the line's base, addons and options, never the setup fees.
 - `overridePrice(int $amountMinor, ?string $unitRate = null, ?string $usagePercent = null)`: bill the current line at this amount per period instead of its price's. Relative addons compute against it, the setup fee stays the price's own, and the materialized item carries it as a [price override](products-and-prices.md#price-overrides-one-item-a-bespoke-amount), so it renews at that amount and resets on a plan change.
 - `addon(Price $price, ?string $group = null, float $qty = 1)`: attach an addon to the current line. An unsaved override (`$price->override(250)`) books it at that amount.
-- `bookAddon(ProductAddon $addon, float $qty = 1)`: attach a catalog addon to the current line, priced on that line's term.
+- `bookAddon(ProductAddon $addon, float $qty = 1, ?int $overrideMinor = null)`: attach a catalog addon to the current line, priced on that line's term and billed at `$overrideMinor` per unit when given.
 - `option(string $key, string $value, string $type, ?Price $price = null, float $qty = 1, ?float $min = null, ?float $max = null, ?string $label = null)`: attach a configurable option to the current line.
 - `chooseOption(ProductOptionValue $value, float $qty = 1, ?int $overrideMinor = null)`: attach a catalog option value to the current line, billed at `$overrideMinor` per unit when given.
 - `quote(): Quote`: price the cart as `create()` would and return the quote. Persists nothing.
