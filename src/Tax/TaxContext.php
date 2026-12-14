@@ -22,6 +22,14 @@ use DateTimeInterface;
  * liability to a VAT-registered buyer in another member state; an exemption
  * means nobody owes it, and a document that confuses the two states a legal
  * basis that does not apply.
+ *
+ * `oss` is the place of supply for an EU consumer, and for an EU business that
+ * is not reverse-charged. `true` taxes it at the destination's rate, as a
+ * merchant registered for the One-Stop-Shop or above the EU distance-sales
+ * threshold must. `false` taxes it at the merchant country's rate, which is the
+ * rule below the threshold without an OSS registration. `null` leaves it to the
+ * resolver's `meteric.tax.oss` default. Reverse charge and non-EU buyers are
+ * unaffected either way.
  */
 final class TaxContext
 {
@@ -35,6 +43,7 @@ final class TaxContext
         public readonly string $category = 'standard',    // product tax class (reduced, lodging, …)
         public readonly bool $taxExempt = false,          // the buyer's own exemption, whatever the destination charges
         public readonly ?string $exemptReason = null,     // the ground for it, used as the result's label
+        public readonly ?bool $oss = null,                // EU consumer taxed at destination (true) or merchant country (false); null = config
     ) {}
 
     /**
@@ -65,6 +74,7 @@ final class TaxContext
             category: $category,
             taxExempt: $this->taxExempt,
             exemptReason: $this->exemptReason,
+            oss: $this->oss,
         );
     }
 
@@ -79,6 +89,7 @@ final class TaxContext
             merchantCountry: $profile['merchant_country'] ?? null,
             taxExempt: (bool) ($profile['tax_exempt'] ?? false),
             exemptReason: $profile['tax_exempt_reason'] ?? null,
+            oss: isset($profile['oss']) ? (bool) $profile['oss'] : null,
         );
     }
 }

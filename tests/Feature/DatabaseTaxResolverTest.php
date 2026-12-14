@@ -109,3 +109,19 @@ it('carries the exemption through a category switch and a profile', function () 
     expect($fromProfile->taxExempt)->toBeTrue()
         ->and($fromProfile->exemptReason)->toBe('Ruling 4711');
 });
+
+it('taxes an EU consumer at the merchant rate without OSS', function () {
+    TaxRegistration::create(['country' => 'DE', 'scheme' => 'domestic']);
+    TaxRate::create(['country' => 'DE', 'category' => 'standard', 'rate' => '0.190000', 'effective_from' => '2020-01-01']);
+    TaxRate::create(['country' => 'AT', 'category' => 'standard', 'rate' => '0.200000', 'effective_from' => '2020-01-01']);
+
+    $result = dbResolver()->resolve(Money::of('100.00', 'EUR'), new TaxContext(countryCode: 'AT', oss: false));
+
+    expect($result->amount->getMinorAmount()->toInt())->toBe(1900);
+});
+
+it('reads the place of supply from a tax profile', function () {
+    expect(TaxContext::fromProfile(['oss' => false])->oss)->toBeFalse()
+        ->and(TaxContext::fromProfile([])->oss)->toBeNull()
+        ->and(TaxContext::fromProfile(['oss' => true])->withCategory('reduced')->oss)->toBeTrue();
+});

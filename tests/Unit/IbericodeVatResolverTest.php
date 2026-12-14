@@ -85,3 +85,30 @@ it('keeps reverse charge whatever category the line names', function () {
     expect($result->exempt)->toBeTrue()
         ->and($result->amount->getMinorAmount()->toInt())->toBe(0);
 });
+
+it('taxes an EU consumer at the merchant rate without OSS and at the destination rate with it', function () {
+    $net = Money::of('100.00', 'EUR');
+
+    $home = resolver()->resolve($net, new TaxContext(countryCode: 'AT', category: 'reduced', oss: false));
+    $destination = resolver()->resolve($net, new TaxContext(countryCode: 'AT', oss: true));
+
+    expect($home->rate)->toBe(0.07)
+        ->and($home->label)->toBe('VAT 7% (DE)')
+        ->and($destination->rate)->toBe(0.2);
+});
+
+it('keeps reverse charge and non-EU without OSS', function () {
+    $net = Money::of('100.00', 'EUR');
+
+    $b2b = resolver(verify: false)->resolve($net, new TaxContext(countryCode: 'AT', isBusiness: true, vatId: 'ATU12345678', oss: false));
+    $us = resolver()->resolve($net, new TaxContext(countryCode: 'US', oss: false));
+
+    expect($b2b->label)->toBe('Reverse charge (Art. 196 VAT Directive)')
+        ->and($us->label)->toBe('Non-EU, no VAT');
+});
+
+it('falls back to the configured place of supply when the context leaves it open', function () {
+    $resolver = new IbericodeVatResolver(rates: offlineRates(), validator: new Validator, oss: false, verifyVatId: false);
+
+    expect($resolver->resolve(Money::of('100.00', 'EUR'), new TaxContext(countryCode: 'AT'))->rate)->toBe(0.19);
+});

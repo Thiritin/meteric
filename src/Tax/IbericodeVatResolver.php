@@ -35,6 +35,7 @@ final class IbericodeVatResolver implements TaxResolver
         private Countries $countries = new Countries,
         private string $merchantCountry = 'DE',
         private bool $verifyVatId = true,
+        private bool $oss = true,
     ) {}
 
     public function resolve(Money $net, TaxContext $context): TaxResult
@@ -61,6 +62,10 @@ final class IbericodeVatResolver implements TaxResolver
 
         if (! $this->countries->isCountryCodeInEU($country)) {
             return TaxResult::none($zero, 'Non-EU, no VAT');
+        }
+
+        if (! ($context->oss ?? $this->oss) && $this->countries->isCountryCodeInEU($merchant)) {
+            $country = $merchant;
         }
 
         $rate = $this->rateFor($country, $context);

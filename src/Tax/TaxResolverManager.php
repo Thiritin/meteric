@@ -56,6 +56,7 @@ final class TaxResolverManager extends Manager
             countries: new Countries,
             validator: ($cfg['ibericode']['verify_vat_id'] ?? true) ? new RememberingValidator : null,
             merchantCountry: $cfg['merchant_country'] ?? 'DE',
+            oss: (bool) ($cfg['oss'] ?? true),
         );
     }
 
@@ -72,6 +73,7 @@ final class TaxResolverManager extends Manager
             countries: new Countries,
             merchantCountry: $cfg['merchant_country'] ?? 'DE',
             verifyVatId: (bool) ($ib['verify_vat_id'] ?? true),
+            oss: (bool) ($cfg['oss'] ?? true),
         );
     }
 
@@ -79,6 +81,7 @@ final class TaxResolverManager extends Manager
     {
         return new EuVatResolver(
             merchantCountry: $this->config->get('meteric.tax.merchant_country', 'DE'),
+            oss: (bool) $this->config->get('meteric.tax.oss', true),
         );
     }
 

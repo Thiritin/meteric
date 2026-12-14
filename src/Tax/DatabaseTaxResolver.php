@@ -31,6 +31,7 @@ final class DatabaseTaxResolver implements TaxResolver
         private Countries $countries = new Countries,
         private ?Validator $validator = null,
         private string $merchantCountry = 'DE',
+        private bool $oss = true,
     ) {}
 
     public function resolve(Money $net, TaxContext $context): TaxResult
@@ -56,6 +57,12 @@ final class DatabaseTaxResolver implements TaxResolver
             && $country !== $merchant
             && $this->vatIdIsValid($context->vatId)) {
             return TaxResult::none($zero, 'Reverse charge (Art. 196 VAT Directive)');
+        }
+
+        if (! ($context->oss ?? $this->oss)
+            && $this->countries->isCountryCodeInEU($country)
+            && $this->countries->isCountryCodeInEU($merchant)) {
+            $country = $merchant;
         }
 
         if (! $this->registeredFor($country, $date)) {

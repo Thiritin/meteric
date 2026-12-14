@@ -49,3 +49,10 @@ it('back-calculates tax for inclusive prices', function () {
 
     expect($result->amount->getMinorAmount()->toInt())->toBe(1900);
 });
+
+it('taxes an EU consumer at the merchant rate without OSS', function () {
+    $resolver = new EuVatResolver(merchantCountry: 'DE');
+
+    expect($resolver->resolve(Money::of('100.00', 'EUR'), new TaxContext(countryCode: 'NL', oss: false))->rate)->toBe(0.19)
+        ->and($resolver->resolve(Money::of('100.00', 'EUR'), new TaxContext(countryCode: 'NL'))->rate)->toBe(0.21);
+});

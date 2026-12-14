@@ -13,7 +13,8 @@ use Meteric\Contracts\TaxResolver;
  *
  * Rules implemented:
  *  - B2B with a VAT id in a different EU country  → reverse charge, 0% (exempt).
- *  - B2C (or same-country B2B)                    → destination-country rate.
+ *  - B2C (or same-country B2B)                    → destination-country rate,
+ *                                                    or the merchant's with `oss` off.
  *  - Non-EU destination                           → 0% (out of scope of EU VAT).
  *  - Tax-inclusive prices are back-calculated.
  *
@@ -26,6 +27,7 @@ final class EuVatResolver implements TaxResolver
     public function __construct(
         private array $rates = self::DEFAULT_RATES,
         private string $merchantCountry = 'DE',
+        private bool $oss = true,
     ) {}
 
     public const DEFAULT_RATES = [
@@ -58,6 +60,10 @@ final class EuVatResolver implements TaxResolver
         // Non-EU destination: outside EU VAT scope.
         if (! $this->isEu($country)) {
             return TaxResult::none($zero, 'Non-EU, no VAT');
+        }
+
+        if (! ($context->oss ?? $this->oss) && $this->isEu($merchant)) {
+            $country = $merchant;
         }
 
         $rate = $this->rates[$country] ?? ($this->rates[$merchant] ?? 0.0);

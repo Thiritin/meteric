@@ -12,6 +12,8 @@ order for a given amount and customer context:
 
 1. The buyer's own exemption → no tax, labelled with the ground for it.
 2. EU cross-border B2B with a verified VAT id → reverse charge, no tax.
+   An EU consumer is then placed in the merchant's country when `oss` is off;
+   see "EU consumers" below.
 3. No registration covering the customer's country → out of scope, no tax.
 4. Otherwise → the rate from the rate table for that country, date, and product
    category.
@@ -109,6 +111,30 @@ the process. A screen that quotes many baskets for one customer asks VIES once
 rather than once per line. A failed call is not kept, and the next line asks
 again.
 
+## EU consumers: destination or merchant country
+
+An EU consumer, and an EU business that is not reverse-charged, is taxed either
+at the destination country's rate or at the merchant country's. The first is the
+One-Stop-Shop (OSS) rule, which applies once a merchant is above the EU
+10,000 EUR distance-sales threshold or has opted in. The second is the rule
+below the threshold. `meteric.tax.oss` (`METERIC_TAX_OSS`) sets the default and
+is `true`, the destination; `TaxContext::$oss`, or `oss` on a `tax_profile`,
+overrides it per context.
+
+```php
+new TaxContext(countryCode: 'NL', oss: false); // VAT 19% (DE) for a German merchant
+new TaxContext(countryCode: 'NL', oss: true);  // VAT 21% (NL)
+```
+
+With `oss` off, the rate is the merchant country's at the line's category, and
+the label names that country. Reverse charge and non-EU buyers resolve as before
+either way. All three EU drivers (`database`, `ibericode`, `eu_vat`) apply it.
+The `database` driver still charges only where it is registered, so with `oss`
+off it needs a registration for the merchant country, and with `oss` on it needs
+one for the destination or an `eu_oss` row. A merchant outside the EU is not
+affected. The profile is snapshotted onto an invoice with everything else, so a
+document keeps the treatment it was priced under after the setting changes.
+
 ## Qualified VIES check
 
 The reverse-charge decision above only needs a valid/invalid answer. For a
@@ -186,8 +212,8 @@ responsibility; the engine makes it manageable.
 
 The resolver needs to know where the customer is. A `BillingAccount` carries a
 `tax_profile`, and `taxContext()` turns it into a `TaxContext`. It reads
-`country`, `merchant_country`, `b2b`, `vat_id`, `tax_exempt` and
-`tax_exempt_reason`; the account's `buyer_type` is contract law and enters no
+`country`, `merchant_country`, `b2b`, `vat_id`, `tax_exempt`,
+`tax_exempt_reason` and `oss`; the account's `buyer_type` is contract law and enters no
 tax decision.
 
 ```php
