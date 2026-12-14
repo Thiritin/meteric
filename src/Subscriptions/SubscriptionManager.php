@@ -296,7 +296,7 @@ final class SubscriptionManager
             ] : []),
         ])->save();
         $this->moveExtras($item, $extras);
-        $item->load('price');
+        $item->load(['price', 'priceOverride']);
 
         if (($change['discounts'] ?? null) === DiscountsOnSwitch::End->value) {
             $this->endDiscounts($item);

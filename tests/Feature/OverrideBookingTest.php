@@ -5,6 +5,7 @@ declare(strict_types=1);
 use Brick\Money\Money;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Meteric\Enums\DowngradePolicy;
 use Meteric\Enums\FirstPeriodPolicy;
 use Meteric\Enums\LineKind;
 use Meteric\Enums\OptionType;
@@ -97,6 +98,22 @@ it('changes plan onto an override and keeps billing it', function () {
     expect((int) $prorated)->toBe(500)
         ->and($item->fresh()->price_id)->toBe($bigger->id)
         ->and(obJuly($item, LineKind::Recurring))->toBe(2000);
+});
+
+it('lands a deferred change from one override onto another on the new term', function () {
+    $item = obItem($monthly = obPrice(1000));
+    Meteric::changePlan($item->fresh()->setRelation('subscription', $item->subscription), $monthly->override(800),
+        downgrade: DowngradePolicy::Discard, at: CarbonImmutable::parse('2026-06-16Z'));
+    $yearly = Price::create([
+        'product_id' => $monthly->product_id, 'currency' => 'EUR', 'amount_minor' => 10000, 'purpose' => 'recurring',
+        'pricing_model' => 'fixed', 'interval' => 'year', 'interval_count' => 1, 'billing_mode' => 'in_advance',
+    ]);
+
+    Meteric::changePlan($item->fresh()->setRelation('subscription', $item->subscription), $yearly->override(8000),
+        DowngradePolicy::Defer, UpgradePolicy::Defer, CarbonImmutable::parse('2026-06-20Z'));
+
+    expect(obJuly($item, LineKind::Recurring))->toBe(8000)
+        ->and($item->fresh()->current_period->end->toDateString())->toBe('2027-07-01');
 });
 
 it('orders addons, options and the plan at overrides and materializes them', function () {
