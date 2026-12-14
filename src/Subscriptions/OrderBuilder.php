@@ -173,6 +173,23 @@ final class OrderBuilder
         return $this;
     }
 
+    /**
+     * Bill the item most recently added at this amount per period instead of
+     * its price's. The quote prices it so, and materializing the line gives the
+     * item a price override, exactly as `Meteric::overridePrice()` would. The
+     * setup fee stays the price's own.
+     */
+    public function overridePrice(int $amountMinor): self
+    {
+        if ($amountMinor < 0) {
+            throw new \InvalidArgumentException('A price override cannot be negative.');
+        }
+
+        $this->items[$this->currentKey()]['override_minor'] = $amountMinor;
+
+        return $this;
+    }
+
     /** Attach an addon to the item most recently added. */
     public function addon(Price $price, ?string $group = null, float $qty = 1): self
     {

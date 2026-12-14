@@ -55,6 +55,7 @@ provisioning (`'1024'`) and a display `label` (`'1 GB RAM'`) side by side.
 - `idempotencyKey(string $key)`: store a caller key on the order row.
 - `add(Price $price, float $qty = 1, ?Model $resource = null, ?string $label = null, ?string $group = null)`: open a cart line. `resource` links the line to a host model; `group` tags it for grouped display.
 - `discount(DiscountSpec $spec)`: attach a discount to the current line. It is priced into the quote and frozen with the line, so the order total is already net of it; a line discount takes its share off the line's base, addons and options, never the setup fees.
+- `overridePrice(int $amountMinor)`: bill the current line at this amount per period instead of its price's. Relative addons compute against it, the setup fee stays the price's own, and the materialized item carries it as a [price override](products-and-prices.md#price-overrides-one-item-a-bespoke-amount), so it renews at that amount and resets on a plan change.
 - `addon(Price $price, ?string $group = null, float $qty = 1)`: attach an addon to the current line.
 - `bookAddon(ProductAddon $addon, float $qty = 1)`: attach a catalog addon to the current line, priced on that line's term.
 - `option(string $key, string $value, string $type, ?Price $price = null, float $qty = 1, ?float $min = null, ?float $max = null, ?string $label = null)`: attach a configurable option to the current line.

@@ -43,7 +43,7 @@ final class CheckoutPricer
     ) {}
 
     /**
-     * @param  list<array{price:Price,qty:float,resource:?Model,label:?string,group:?string,addons:list<array{price:Price,group:?string,qty:float}>,options:list<array{key:string,value:string,type:string,price:?Price,qty:float,min:?float,max:?float,label:?string}>,discounts?:list<DiscountSpec>}>  $cart
+     * @param  list<array{price:Price,qty:float,resource:?Model,label:?string,group:?string,addons:list<array{price:Price,group:?string,qty:float}>,options:list<array{key:string,value:string,type:string,price:?Price,qty:float,min:?float,max:?float,label:?string}>,discounts?:list<DiscountSpec>,override_minor?:int}>  $cart
      */
     public function price(
         array $cart,
@@ -66,13 +66,19 @@ final class CheckoutPricer
      * Price one cart row: the frozen base amount plus its addons and options,
      * the display line with tax, and the deltas the cart totals fold up.
      *
-     * @param  array{price:Price,qty:float,resource:?Model,label:?string,group:?string,addons:list<array{price:Price,group:?string,qty:float}>,options:list<array{key:string,value:string,type:string,price:?Price,qty:float,min:?float,max:?float,label:?string}>,discounts?:list<DiscountSpec>}  $row
+     * @param  array{price:Price,qty:float,resource:?Model,label:?string,group:?string,addons:list<array{price:Price,group:?string,qty:float}>,options:list<array{key:string,value:string,type:string,price:?Price,qty:float,min:?float,max:?float,label:?string}>,discounts?:list<DiscountSpec>,override_minor?:int}  $row
      */
     private function priceRow(array $row, CheckoutTerms $terms): PricedRow
     {
         $zero = $terms->zero();
         $price = $row['price'];
         $qty = $row['qty'];
+        $override = $row['override_minor'] ?? null;
+
+        // An unsaved copy, so a quote persists nothing; the line keeps the catalog price's id.
+        if ($override !== null) {
+            $price = (clone $price)->forceFill(['amount_minor' => $override]);
+        }
 
         [$dueNow, $kind, $covers, $ongoing, $usage] = $this->priceBase($price, $qty, $terms);
 
@@ -112,6 +118,7 @@ final class CheckoutPricer
             content: [
                 'product_id' => $price->product_id,
                 'price_id' => $price->id,
+                'price_override_minor' => $override,
                 'quantity' => $qty,
                 'label' => $row['label'] ?? null,
                 'group' => $row['group'] ?? null,

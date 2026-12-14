@@ -291,6 +291,9 @@ Meteric::overridePrice($item, 600);   // this item bills 6.00, whatever the plan
 Meteric::clearPriceOverride($item);   // back to the product's price
 ```
 
+An order line can carry one from the start: `overridePrice()` on the order builder quotes
+the line at that amount and gives the item its override when the line materializes.
+
 The override is **a price row of its own**, not an amount column on the item.
 `Price::asOverride()` copies the catalog price and changes one field, so the override
 carries the same product, currency, interval, billing mode, purpose and pricing model as

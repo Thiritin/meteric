@@ -397,6 +397,37 @@ it('quotes the full basket without persisting and create freezes the same figure
         ->and($invoice->total_minor)->toBe($order->total_minor);
 });
 
+it('quotes and bills a line at an overridden amount, then renews at it', function () {
+    test()->travelTo(CarbonImmutable::parse('2026-06-01T00:00:00Z'));
+
+    $acc = orderAccount();
+    $base = orderMonthlyPrice(1000);
+    $basket = fn () => Meteric::createOrder()
+        ->account($acc)
+        ->firstPeriod(FirstPeriodPolicy::FullPeriod)
+        ->add($base, 1, label: 'srv1')
+        ->overridePrice(700)
+        ->addon(orderRelativeAddonPrice(20), group: 'backup');
+
+    $quote = $basket()->quote();
+
+    // 700 + 20% backup of 700
+    expect($quote->dueNowSubtotal->getMinorAmount()->toInt())->toBe(840)
+        ->and(Price::count())->toBe(2);
+
+    $paid = Meteric::payOrder($basket()->create(), Money::ofMinor($quote->dueNowTotal->getMinorAmount()->toInt(), 'EUR'));
+    $item = Subscription::findOrFail($paid->subscription_id)->items()->firstOrFail();
+
+    expect($item->price_id)->toBe($base->id)
+        ->and($item->hasPriceOverride())->toBeTrue()
+        ->and($item->periodAmount()->getMinorAmount()->toInt())->toBe(700)
+        ->and(Invoice::findOrFail($paid->invoice_id)->subtotal_minor)->toBe(840);
+});
+
+it('refuses a negative price override', function () {
+    Meteric::createOrder()->account(orderAccount())->add(orderMonthlyPrice())->overridePrice(-1);
+})->throws(InvalidArgumentException::class);
+
 it('quotes a customer with no billing account yet without creating one', function () {
     test()->travelTo(CarbonImmutable::parse('2026-06-01T00:00:00Z'));
     $customer = new class extends Model

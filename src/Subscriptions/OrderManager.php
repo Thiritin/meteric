@@ -302,11 +302,13 @@ final class OrderManager
         }
 
         $covers = $this->itemPeriod($price, $order, $signup);
+        $override = isset($content['price_override_minor']) ? $price->asOverride((int) $content['price_override_minor']) : null;
 
         $item = Models::query(SubscriptionItem::class)->create([
             'subscription_id' => $sub->id,
             'product_id' => $content['product_id'],
             'price_id' => $price->id,
+            'price_override_id' => $override?->id,
             'resource_type' => $resource?->getMorphClass() ?? $content['resource_type'] ?? null,
             'resource_id' => $resource !== null ? (string) $resource->getKey() : ($content['resource_id'] ?? null),
             'label' => $content['label'] ?? null,
@@ -320,6 +322,7 @@ final class OrderManager
         ]);
         $item->setRelation('subscription', $sub);
         $item->setRelation('price', $price);
+        $item->setRelation('priceOverride', $override);
 
         // In arrears the order owes nothing for the period: it bills when it ends.
         if ($this->accruer->inArrears($item)) {
