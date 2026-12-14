@@ -278,7 +278,7 @@ final class SubscriptionManager
         // `SubscriptionItem::getPriceAttribute()`.
         $price = Models::query(Price::class)->findOrFail($change['price_id']);
         try {
-            $extras = $this->extrasOnTerm($item, $price);
+            $extras = $this->storedOverrides($this->extrasOnTerm($item, $price), $change['extras'] ?? []);
         } catch (TermNotPriced $e) {
             PlanChangeHeld::dispatch($item, $e);
 
@@ -308,13 +308,15 @@ final class SubscriptionManager
      * as an order of that term would: a catalog addon through its ProductAddon
      * row, a catalog option through its value's term price and fallback. Empty
      * when $term recurs as the item's price does. A relative addon follows the
-     * base, and an addon or option off the catalog keeps its price.
+     * base, and an addon or option off the catalog keeps its price. $priced
+     * maps each catalog price found to the price billed, an override of it.
      *
+     * @param  (\Closure(Price): Price)|null  $priced
      * @return array{addons: array<int|string, Price>, options: array<int|string, Price>}
      *
      * @throws TermNotPriced when one of them has no price on $term
      */
-    private function extrasOnTerm(SubscriptionItem $item, Price $term): array
+    private function extrasOnTerm(SubscriptionItem $item, Price $term, ?\Closure $priced = null): array
     {
         $extras = ['addons' => [], 'options' => []];
         if (! $item->price->isRecurring() || ! $term->isRecurring() || $item->price->recurrence()->equals($term->recurrence())) {
@@ -347,6 +349,10 @@ final class SubscriptionManager
             throw new TermNotPriced('No price on price '.$term->id."'s term for: ".implode(', ', $unpriced).'.', $unpriced);
         }
 
+        if ($priced !== null) {
+            $extras = array_map(fn (array $prices): array => array_map($priced, $prices), $extras);
+        }
+
         return $extras;
     }
 
@@ -373,23 +379,24 @@ final class SubscriptionManager
      *
      * @throws TermNotPriced when one of them has no price on $term
      */
-    public function withExtrasOnTerm(SubscriptionItem $item, Price $term, \Closure $read): mixed
+    public function withExtrasOnTerm(SubscriptionItem $item, Price $term, \Closure $read, ?\Closure $priced = null): mixed
     {
-        return $this->onExtras($item, $this->extrasOnTerm($item, $term), $read);
+        return $this->onExtras($item, $this->extrasOnTerm($item, $term, $priced), $read);
     }
 
     /**
-     * An extra that moves to another price drops its override, as the item does.
+     * An extra that moves to another price drops its override, as the item
+     * does, unless $extras carries a new one.
      *
      * @param  array{addons: array<int|string, Price>, options: array<int|string, Price>}  $extras
      */
     private function moveExtras(SubscriptionItem $item, array $extras): void
     {
         foreach ($extras['addons'] as $id => $price) {
-            Models::query(Addon::class)->whereKey($id)->where('price_id', '!=', $price->id)->update(['price_id' => $price->id, 'price_override_id' => null]);
+            Models::query(Addon::class)->whereKey($id)->where('price_id', '!=', $price->catalogId())->update($price->placement());
         }
         foreach ($extras['options'] as $id => $price) {
-            Models::query(ItemOption::class)->whereKey($id)->where('price_id', '!=', $price->id)->update(['price_id' => $price->id, 'price_override_id' => null]);
+            Models::query(ItemOption::class)->whereKey($id)->where('price_id', '!=', $price->catalogId())->update($price->placement());
         }
         $item->unsetRelation('options');
     }
@@ -453,7 +460,7 @@ final class SubscriptionManager
      * An override price (`Price::override()`) as $newPrice is prorated and
      * billed at its own amount, and the item keeps it after the change.
      */
-    public function changePlan(SubscriptionItem $item, Price $newPrice, ?DowngradePolicy $downgrade = null, ?UpgradePolicy $upgrade = null, ?CarbonImmutable $at = null, ?DiscountsOnSwitch $discounts = null, bool $recommit = false): SubscriptionItem
+    public function changePlan(SubscriptionItem $item, Price $newPrice, ?DowngradePolicy $downgrade = null, ?UpgradePolicy $upgrade = null, ?CarbonImmutable $at = null, ?DiscountsOnSwitch $discounts = null, bool $recommit = false, ?\Closure $extraPrice = null): SubscriptionItem
     {
         $at ??= $this->clock->now();
 
@@ -517,19 +524,19 @@ final class SubscriptionManager
         }
 
         if ($otherCycle) {
-            return $this->deferChange($item, $newPrice, $discounts, $recommit);
+            return $this->deferChange($item, $newPrice, $discounts, $recommit, $extraPrice);
         }
 
         if ($newFull->isGreaterThan($oldFull)) {
             return match ($upgrade ?? UpgradePolicy::Prorate) {
-                UpgradePolicy::Defer => $this->deferChange($item, $newPrice, recommit: $recommit),
+                UpgradePolicy::Defer => $this->deferChange($item, $newPrice, recommit: $recommit, extraPrice: $extraPrice),
                 UpgradePolicy::Prorate => $this->prorateChange($item, $newPrice, $at),
                 UpgradePolicy::Discard => $this->switchNow($item, $newPrice, $at),
             };
         }
 
         return match ($downgrade ?? $item->product?->downgradePolicy() ?? DowngradePolicy::Defer) {
-            DowngradePolicy::Defer => $this->deferChange($item, $newPrice, recommit: $recommit),
+            DowngradePolicy::Defer => $this->deferChange($item, $newPrice, recommit: $recommit, extraPrice: $extraPrice),
             DowngradePolicy::Refund => $this->refundDowngrade($item, $newPrice, $at),
             DowngradePolicy::Discard => $this->switchNow($item, $newPrice, $at),
         };
@@ -583,9 +590,9 @@ final class SubscriptionManager
     }
 
     /** Queue the swap for the next renewal boundary; no money moves mid-cycle. */
-    private function deferChange(SubscriptionItem $item, Price $newPrice, ?DiscountsOnSwitch $discounts = null, bool $recommit = false): SubscriptionItem
+    private function deferChange(SubscriptionItem $item, Price $newPrice, ?DiscountsOnSwitch $discounts = null, bool $recommit = false, ?\Closure $extraPrice = null): SubscriptionItem
     {
-        $this->extrasOnTerm($item, $newPrice);
+        $overrides = $this->overrideIds($this->extrasOnTerm($item, $newPrice, $extraPrice));
         $newPrice->placement();
 
         // An override's own id, so the change lands on it.
@@ -594,9 +601,52 @@ final class SubscriptionManager
             'apply_at' => $item->current_period?->end?->toIso8601String(),
             ...($discounts === DiscountsOnSwitch::End ? ['discounts' => $discounts->value] : []),
             ...($recommit ? ['recommit' => true] : []),
+            ...($overrides !== [] ? ['extras' => $overrides] : []),
         ]])->save();
 
         return $item;
+    }
+
+    /**
+     * The saved override id of each extra in $extras that moves onto one.
+     *
+     * @param  array{addons: array<int|string, Price>, options: array<int|string, Price>}  $extras
+     * @return array<string, array<int|string, string>>
+     */
+    private function overrideIds(array $extras): array
+    {
+        $ids = [];
+        foreach ($extras as $kind => $prices) {
+            foreach ($prices as $id => $price) {
+                if ($price->isOverride()) {
+                    $ids[$kind][$id] = $price->placement()['price_override_id'];
+                }
+            }
+        }
+
+        return $ids;
+    }
+
+    /**
+     * $extras with the overrides a deferred change stored put back, each only
+     * while it still overrides the catalog price the extra moves onto.
+     *
+     * @param  array{addons: array<int|string, Price>, options: array<int|string, Price>}  $extras
+     * @param  array<string, array<int|string, string>>  $stored
+     * @return array{addons: array<int|string, Price>, options: array<int|string, Price>}
+     */
+    private function storedOverrides(array $extras, array $stored): array
+    {
+        foreach ($stored as $kind => $ids) {
+            foreach ($ids as $id => $overrideId) {
+                $override = Models::query(Price::class)->find($overrideId);
+                if ($override !== null && isset($extras[$kind][$id]) && $extras[$kind][$id]->id === $override->catalogId()) {
+                    $extras[$kind][$id] = $override;
+                }
+            }
+        }
+
+        return $extras;
     }
 
     /** Whether $newPrice's term, started at the next renewal, runs at least as long as the item's commitment. */
@@ -1173,7 +1223,7 @@ final class SubscriptionManager
      *
      * @throws TermNotSwitchable
      */
-    public function switchTerm(SubscriptionItem $item, Price $newPrice, ?CarbonImmutable $at = null, ?DowngradePolicy $downgrade = null, ?DiscountsOnSwitch $discounts = null): SubscriptionItem
+    public function switchTerm(SubscriptionItem $item, Price $newPrice, ?CarbonImmutable $at = null, ?DowngradePolicy $downgrade = null, ?DiscountsOnSwitch $discounts = null, ?\Closure $extraPrice = null): SubscriptionItem
     {
         $discounts ??= DiscountsOnSwitch::Keep;
         $at ??= $this->clock->now();
@@ -1183,7 +1233,7 @@ final class SubscriptionManager
         }
         $item = $this->catchUp($item, $at);
         $preview = $this->previewTermSwitch($item, $newPrice, $at, $discounts);
-        $extras = $this->extrasOnTerm($item, $newPrice);
+        $extras = $this->extrasOnTerm($item, $newPrice, $extraPrice);
         $oldName = $item->price->product->name ?? 'plan';
 
         return DB::transaction(function () use ($item, $newPrice, $at, $preview, $extras, $oldName, $downgrade, $discounts): SubscriptionItem {
@@ -1227,7 +1277,7 @@ final class SubscriptionManager
     }
 
     /** What switchTerm() would write, without writing it. Same guards. */
-    public function previewTermSwitch(SubscriptionItem $item, Price $newPrice, ?CarbonImmutable $at = null, ?DiscountsOnSwitch $discounts = null): TermSwitchPreview
+    public function previewTermSwitch(SubscriptionItem $item, Price $newPrice, ?CarbonImmutable $at = null, ?DiscountsOnSwitch $discounts = null, ?\Closure $extraPrice = null): TermSwitchPreview
     {
         $at ??= $this->clock->now();
         $period = $item->current_period;
@@ -1281,7 +1331,7 @@ final class SubscriptionManager
 
         // A prepaid period renewed just now holds no invoice yet, so nothing of it is returned.
         $unused = $caughtUp ? $zero : $this->refund->amount($item, $this->unusedValue($item, $at));
-        $extras = $this->extrasOnTerm($item, $newPrice);
+        $extras = $this->extrasOnTerm($item, $newPrice, $extraPrice);
         $recurring = $this->onExtras($item, $extras, fn (): array => $this->accruer->windowLines($item, $newPrice, $newPrice->amountFor((float) $item->quantity), $opening, $opening, null, $spent, $discounts !== DiscountsOnSwitch::End));
         $billing = $item->billing_mode ?? $newPrice->billing_mode ?? BillingMode::InAdvance;
         $billing = $newPrice->pricing_model->isUsageBased() ? BillingMode::InAdvance : $billing;

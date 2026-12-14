@@ -206,6 +206,21 @@ price or else its base price scaled. A relative addon follows the base, and an
 addon or option booked off the catalog keeps its price, scaled to the term. A
 change on the same term leaves them as they are.
 
+An extra that moves drops its override, as the base does. To bill the moved
+extras at bespoke amounts, pass `extraPrice`, a closure that takes the catalog
+price an extra moves onto and returns the price it bills at, usually an unsaved
+`$price->override(...)`. `switchTerm()`, `previewTermSwitch()`,
+`withExtrasOnTerm()` and `changePlan()` accept it. A deferred change saves the
+overrides when it is made and puts them on the extras when it lands, as long as
+each still overrides the catalog price the extra lands on.
+
+```php
+$extraPrice = fn (Price $price) => $price->override(intdiv($price->amount_minor, 2));
+
+Meteric::switchTerm($item, $yearlyPrice, extraPrice: $extraPrice);
+Meteric::changePlan($item, $yearlyPrice, upgrade: UpgradePolicy::Defer, extraPrice: $extraPrice);
+```
+
 When one of them has no price on the new term, `switchTerm()`,
 `previewTermSwitch()` and a deferred `changePlan()` throw
 `Meteric\Exceptions\TermNotPriced`, whose `unpriced()` lists their names, and

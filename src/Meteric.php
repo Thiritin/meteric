@@ -469,9 +469,9 @@ final class Meteric
      * Settle the running period and open a new one from $at on the new price's term. Refund returns the unused value by credit note, Discard forfeits it.
      * $discounts End cancels the item's discounts at the switch; Keep (the default) carries their remaining terms onto the new term.
      */
-    public function switchTerm(SubscriptionItem $item, Price $newPrice, ?CarbonImmutable $at = null, ?DowngradePolicy $downgrade = null, ?DiscountsOnSwitch $discounts = null): SubscriptionItem
+    public function switchTerm(SubscriptionItem $item, Price $newPrice, ?CarbonImmutable $at = null, ?DowngradePolicy $downgrade = null, ?DiscountsOnSwitch $discounts = null, ?\Closure $extraPrice = null): SubscriptionItem
     {
-        return app(SubscriptionManager::class)->switchTerm($item, $newPrice, $at, $downgrade, $discounts);
+        return app(SubscriptionManager::class)->switchTerm($item, $newPrice, $at, $downgrade, $discounts, $extraPrice);
     }
 
     /**
@@ -525,15 +525,15 @@ final class Meteric
      *
      * @throws TermNotPriced when one of them has no price on that term
      */
-    public function withExtrasOnTerm(SubscriptionItem $item, Price $newPrice, \Closure $read): mixed
+    public function withExtrasOnTerm(SubscriptionItem $item, Price $newPrice, \Closure $read, ?\Closure $extraPrice = null): mixed
     {
-        return app(SubscriptionManager::class)->withExtrasOnTerm($item, $newPrice, $read);
+        return app(SubscriptionManager::class)->withExtrasOnTerm($item, $newPrice, $read, $extraPrice);
     }
 
     /** What switchTerm() would write, without writing it. */
-    public function previewTermSwitch(SubscriptionItem $item, Price $newPrice, ?CarbonImmutable $at = null, ?DiscountsOnSwitch $discounts = null): TermSwitchPreview
+    public function previewTermSwitch(SubscriptionItem $item, Price $newPrice, ?CarbonImmutable $at = null, ?DiscountsOnSwitch $discounts = null, ?\Closure $extraPrice = null): TermSwitchPreview
     {
-        return app(SubscriptionManager::class)->previewTermSwitch($item, $newPrice, $at, $discounts);
+        return app(SubscriptionManager::class)->previewTermSwitch($item, $newPrice, $at, $discounts, $extraPrice);
     }
 
     /** Drop a change `changePlan()` deferred to the renewal. */
@@ -543,9 +543,9 @@ final class Meteric
     }
 
     /** Switch an item's plan. Upgrade → prorated charge now; downgrade → defer or discard. $discounts is read by a deferred change onto another cycle; $recommit makes a deferred change start the new price's minimum term. */
-    public function changePlan(SubscriptionItem $item, Price $newPrice, ?DowngradePolicy $downgrade = null, ?UpgradePolicy $upgrade = null, ?CarbonImmutable $at = null, ?DiscountsOnSwitch $discounts = null, bool $recommit = false): SubscriptionItem
+    public function changePlan(SubscriptionItem $item, Price $newPrice, ?DowngradePolicy $downgrade = null, ?UpgradePolicy $upgrade = null, ?CarbonImmutable $at = null, ?DiscountsOnSwitch $discounts = null, bool $recommit = false, ?\Closure $extraPrice = null): SubscriptionItem
     {
-        return app(SubscriptionManager::class)->changePlan($item, $newPrice, $downgrade, $upgrade, $at, $discounts, $recommit);
+        return app(SubscriptionManager::class)->changePlan($item, $newPrice, $downgrade, $upgrade, $at, $discounts, $recommit, $extraPrice);
     }
 
     /**

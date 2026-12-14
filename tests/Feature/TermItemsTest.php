@@ -136,6 +136,36 @@ it('previews the opening period at the prices the switch will bill', function (s
         ->toBe($extra === 'addon' ? $catalog['addon'][$from]->id : $catalog['value']->priceFor($catalog['base'][$from])->id);
 })->with('term changes');
 
+it('bills each moved extra at the price the resolver gives', function (string $how, string $extra) {
+    $catalog = tiCatalog();
+    $item = tiItem($catalog, 'month', $extra);
+    $at = CarbonImmutable::parse('2026-06-16T00:00:00Z');
+    $half = fn (Price $price): Price => $price->override(intdiv($price->amount_minor, 2));
+    $expected = $extra === 'addon' ? 1500 : 1000;
+
+    if ($how === 'preview') {
+        $preview = Meteric::previewTermSwitch($item, $catalog['base']['year'], $at, extraPrice: $half);
+        expect($preview->recurring->getMinorAmount()->toInt())->toBe(30000 + $expected);
+
+        return;
+    }
+
+    if ($how === 'switch') {
+        $item = Meteric::switchTerm($item, $catalog['base']['year'], $at, DowngradePolicy::Discard, extraPrice: $half);
+        $opening = $at;
+    } else {
+        $opening = $item->current_period->end;
+        Meteric::changePlan($item, $catalog['base']['year'], DowngradePolicy::Defer, UpgradePolicy::Defer, $at, extraPrice: $half);
+        Meteric::renew($item->subscription->fresh(), $opening);
+        $item->refresh();
+    }
+
+    $moved = $extra === 'addon' ? $item->addons()->sole() : $item->options()->sole();
+    expect(tiOpening($opening->toIso8601String()))->toBe(['base' => 30000, 'extra' => $expected])
+        ->and($moved->price_id)->toBe($extra === 'addon' ? $catalog['addon']['year']->id : $catalog['value']->priceFor($catalog['base']['year'])->id)
+        ->and($moved->price_override_id)->not->toBeNull();
+})->with(['preview', 'switch', 'deferred change'])->with(['addon', 'option']);
+
 it('leaves addons and options on their prices when the plan changes on the same term', function (string $extra) {
     $catalog = tiCatalog();
     $item = tiItem($catalog, 'month', $extra);
