@@ -8,7 +8,10 @@ use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use InvalidArgumentException;
+use Meteric\Anchoring\BillingPlan;
 use Meteric\Anchoring\PeriodPlanner;
+use Meteric\Anchoring\PlannedPeriod;
 use Meteric\Charges\ChargeAccruer;
 use Meteric\Contracts\Clock;
 use Meteric\Enums\AnchorMode;
@@ -48,6 +51,8 @@ final class SubscriptionBuilder
     private int $trialDays = 0;
 
     private ?CarbonImmutable $at = null;
+
+    private ?CarbonImmutable $paidThrough = null;
 
     /** @var list<array{price:Price,qty:float,resource:?Model,label:?string,group:?string}> */
     private array $items = [];
@@ -112,6 +117,18 @@ final class SubscriptionBuilder
         return $this;
     }
 
+    /**
+     * Open every recurring item on [at, $end) as a period already paid
+     * elsewhere: the window is reserved and charges nothing, and the first
+     * renewal bills from $end.
+     */
+    public function paidThrough(CarbonImmutable $end): self
+    {
+        $this->paidThrough = $end;
+
+        return $this;
+    }
+
     public function add(Price $price, float $qty = 1, ?Model $resource = null, ?string $label = null, ?string $group = null): self
     {
         $this->items[] = ['price' => $price, 'qty' => $qty, 'resource' => $resource, 'label' => $label, 'group' => $group];
@@ -125,6 +142,10 @@ final class SubscriptionBuilder
         $account = $this->account ?? $this->resolveAccount();
         $trialEnd = $this->trialDays > 0 ? $at->addDays($this->trialDays) : null;
         $signup = $trialEnd ?? $at;
+
+        if ($this->paidThrough !== null && ($trialEnd !== null || $this->paidThrough->lessThanOrEqualTo($at))) {
+            throw new InvalidArgumentException('paidThrough needs an end after the start and no trial.');
+        }
 
         return DB::transaction(function () use ($at, $account, $trialEnd, $signup): Subscription {
             $sub = Models::query(Subscription::class)->create([
@@ -188,6 +209,13 @@ final class SubscriptionBuilder
             $item->forceFill(['current_period' => new Period($signup, $signup->addSecond())])->save();
 
             return $signup->addSecond();
+        }
+
+        if ($this->paidThrough !== null) {
+            $period = new Period($signup, $this->paidThrough);
+            $this->accruer->accrue($item, new BillingPlan([new PlannedPeriod($period, LineKind::Recurring, free: true)], $period), ChargeReason::Initial);
+
+            return $period->end;
         }
 
         $plan = $this->planner->plan($signup, $price->recurrence(), $this->anchorMode, $this->anchorDay, $this->firstPeriod);

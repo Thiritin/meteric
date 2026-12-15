@@ -71,6 +71,27 @@ A plan, term or item change during the trial charges nothing and refunds nothing
 so the first paid period bills the item as it stands when the trial ends.
 `isOnTrial()` on the subscription tells you where you stand.
 
+## A period paid elsewhere
+
+A subscription moved over from another billing system starts part way through a
+period the customer has already paid there.
+
+```php
+$subscription = Meteric::subscribe($user)
+    ->at($paidFrom)
+    ->paidThrough($paidUntil)
+    ->add($price)
+    ->create();
+```
+
+`paidThrough()` opens every recurring item on `[at, end)` and reserves that window
+as free, so it raises no charge and is never billed later. The first renewal is due
+at the end and bills a full period of the item's price from there, so a later
+`overridePrice()` on the item is what that renewal charges. The window does not
+have to be one cycle long. One-off items are charged as usual. It refuses an end
+at or before the start and a subscription with a trial, with
+`InvalidArgumentException`.
+
 ## Anchoring and the first period
 
 Hosting billing rarely starts a customer's cycle on their signup minute. You

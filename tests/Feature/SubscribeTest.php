@@ -133,3 +133,33 @@ it('raises no charge when a free price renews', function () {
     expect($created)->toBe([])
         ->and(Charge::where('subscription_id', $sub->id)->count())->toBe(0);
 });
+
+it('opens a period paid elsewhere without charging it and bills from its end', function () {
+    $sub = Meteric::subscribe()
+        ->account(account())
+        ->at(CarbonImmutable::parse('2026-06-05T00:00:00Z'))
+        ->paidThrough(CarbonImmutable::parse('2026-07-20T00:00:00Z'))
+        ->add(vpsPrice(1000), 1)
+        ->create();
+
+    $item = $sub->items()->first();
+    expect(Charge::count())->toBe(0)
+        ->and($item->current_period->end->toDateString())->toBe('2026-07-20')
+        ->and($sub->current_period->end->toDateString())->toBe('2026-07-20')
+        ->and(BillingPeriod::count())->toBe(1);
+
+    $charges = Meteric::renew($sub->fresh(), CarbonImmutable::parse('2026-07-20T00:00:00Z'));
+
+    expect($charges)->toHaveCount(1)
+        ->and($charges[0]->amount_minor)->toBe(1000)
+        ->and($item->fresh()->current_period->end->toDateString())->toBe('2026-08-20');
+});
+
+it('refuses a paid period that ends before it starts', function () {
+    Meteric::subscribe()
+        ->account(account())
+        ->at(CarbonImmutable::parse('2026-06-05T00:00:00Z'))
+        ->paidThrough(CarbonImmutable::parse('2026-06-05T00:00:00Z'))
+        ->add(vpsPrice(), 1)
+        ->create();
+})->throws(InvalidArgumentException::class);
