@@ -140,6 +140,12 @@ Suspend billing (state → `paused`). `renew()` accrues nothing while paused.
 
 Resume billing (state → `active`) from `$at`, defaulting to now.
 
+#### `reactivate(Subscription $sub): Subscription`
+
+Take back a cancellation that has taken effect (state `canceled` → `active`).
+Throws `NotReactivatable` for any other state. See
+[Reactivate](/usage/subscriptions#reactivate).
+
 ## Orders
 
 #### `createOrder(?Model $customer = null): OrderBuilder`

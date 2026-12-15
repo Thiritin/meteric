@@ -70,6 +70,7 @@ use Meteric\Models\Payment;
  * @method static int processDueCancellations(?\Carbon\CarbonImmutable $at = null)
  * @method static \Meteric\Models\Subscription pause(\Meteric\Models\Subscription $sub)
  * @method static \Meteric\Models\Subscription resume(\Meteric\Models\Subscription $sub, ?\Carbon\CarbonImmutable $at = null)
+ * @method static \Meteric\Models\Subscription reactivate(\Meteric\Models\Subscription $sub)
  * @method static int markOverdue(?\Carbon\CarbonImmutable $at = null)
  * @method static \Meteric\Models\Addon addAddon(\Meteric\Models\SubscriptionItem $item, \Meteric\Models\Price $price, ?string $group = null, float $qty = 1.0, ?\Carbon\CarbonImmutable $at = null, ?\Meteric\Enums\DowngradePolicy $downgrade = null)
  * @method static void removeAddon(\Meteric\Models\Addon $addon, ?\Carbon\CarbonImmutable $at = null, ?\Meteric\Enums\DowngradePolicy $downgrade = null)

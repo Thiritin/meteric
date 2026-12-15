@@ -34,8 +34,10 @@ use Meteric\Events\SubscriptionCanceled;
 use Meteric\Events\SubscriptionCancellationScheduled;
 use Meteric\Events\SubscriptionPastDue;
 use Meteric\Events\SubscriptionPaused;
+use Meteric\Events\SubscriptionReactivated;
 use Meteric\Events\SubscriptionRenewed;
 use Meteric\Events\SubscriptionResumed;
+use Meteric\Exceptions\NotReactivatable;
 use Meteric\Exceptions\PeriodNotRebasable;
 use Meteric\Exceptions\TermNotPriced;
 use Meteric\Exceptions\TermNotSwitchable;
@@ -811,6 +813,76 @@ final class SubscriptionManager
         SubscriptionCancellationScheduled::dispatch($sub, $target, $meta);
 
         return $sub;
+    }
+
+    /**
+     * Take back a cancellation that has taken effect, as if it had never been
+     * made: the items it ended run on in the periods they had, and billing
+     * continues from where it stopped. An item removed before the cancellation
+     * stays removed. Time a credit note issued since the cancellation returned
+     * is billed again, and periods that elapsed in between are billed by the
+     * next renewal, which catches up.
+     *
+     * Whether it is too late (the resource released, the customer gone) is the
+     * host's call; meteric reactivates any canceled subscription.
+     *
+     * @throws NotReactivatable when the subscription is not canceled
+     */
+    public function reactivate(Subscription $sub): Subscription
+    {
+        $ended = $sub->canceled_at;
+
+        if ($sub->state !== SubscriptionState::Canceled || $ended === null) {
+            throw new NotReactivatable("Subscription {$sub->id} is {$sub->state->value}; only a canceled subscription can be reactivated.");
+        }
+
+        DB::transaction(function () use ($sub, $ended): void {
+            $items = $sub->items()
+                ->where('state', ItemState::Canceled->value)
+                ->where('ends_at', $ended)
+                ->get();
+
+            $metadata = $sub->metadata ?? [];
+            unset($metadata['cancellation'], $metadata['cancel_refunds_unused']);
+
+            $sub->forceFill(['state' => SubscriptionState::Active, 'canceled_at' => null, 'cancel_at' => null, 'metadata' => $metadata])->save();
+
+            foreach ($items as $item) {
+                $item->forceFill(['state' => ItemState::Active, 'ends_at' => null])->save();
+                $item->setRelation('subscription', $sub);
+
+                $period = $item->current_period;
+                if ($period === null || ! $item->price->isRecurring() || ! $ended->lessThan($period->end) || ! $this->creditedAfter($item, $ended)) {
+                    continue;
+                }
+
+                $this->closeReservations($item, $ended);
+                $this->accruer->billPart($item, $period, new Period($ended->max($period->start), $period->end));
+            }
+        });
+
+        SubscriptionReactivated::dispatch($sub->refresh());
+
+        return $sub;
+    }
+
+    /**
+     * Whether $item was billed for time after $at and all of it has been given
+     * back, by credit notes or a Discard. A partial credit, such as a downgrade
+     * difference, leaves the time paid for.
+     */
+    private function creditedAfter(SubscriptionItem $item, CarbonImmutable $at): bool
+    {
+        $billed = Models::query(Charge::class)
+            ->where('line_group', $item->id)
+            ->where('state', '<>', ChargeState::Void->value)
+            ->whereNotIn('kind', [LineKind::Usage->value, LineKind::Discount->value])
+            ->where('amount_minor', '>', 0)
+            ->whereNotNull('covers')
+            ->whereRaw('upper(covers) > ?', [$at])
+            ->exists();
+
+        return $billed && $this->unused->for($item, $at) === [];
     }
 
     /**

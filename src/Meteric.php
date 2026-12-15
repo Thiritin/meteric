@@ -609,6 +609,12 @@ final class Meteric
         return app(SubscriptionManager::class)->resume($sub, $at);
     }
 
+    /** Take back a cancellation that has taken effect (state canceled → active). */
+    public function reactivate(Subscription $sub): Subscription
+    {
+        return app(SubscriptionManager::class)->reactivate($sub);
+    }
+
     /** Mark overdue invoices past_due and fire InvoiceOverdue. Returns count. */
     public function markOverdue(?CarbonImmutable $at = null): int
     {

@@ -293,6 +293,39 @@ leave the subscription billable until that boundary. Renewal stops accruing on o
 after `cancel_at`. The `meteric:run` tick enacts the cancel once the boundary
 passes (state `Canceled`, fires `SubscriptionCanceled`).
 
+### Reactivate
+
+A scheduled cancellation that has not reached its boundary is withdrawn by
+clearing `cancel_at`. Once it has taken effect, whether `now` or enacted by the
+tick, `reactivate()` takes it back as if it had never been made:
+
+```php
+Meteric::reactivate($subscription);
+```
+
+The subscription returns to `Active` with `canceled_at`, `cancel_at` and the
+cancellation metadata cleared, and fires `SubscriptionReactivated`. The items the
+cancellation ended run on in the periods they had, so their anchor is kept. An
+item removed before the cancellation stays removed. Any other state throws
+`NotReactivatable`.
+
+Billing continues where it stopped, without a second charge for time already
+billed:
+
+- A prepaid period billed before the cancellation stays paid for.
+- Where that time was given back in full afterwards, by credit notes or a
+  Discard change, the rest of the period from the cancellation is billed again
+  as one `Prorated` line with its options and addons. A partial credit, such as
+  an earlier downgrade difference, leaves the time paid for.
+- A postpaid item bills the rest of its period at the boundary, as it would have.
+- Periods that elapsed while the subscription was canceled are billed by the next
+  `renew()`, which [catches up](#renewing-after-the-period-ran-out). A
+  `RenewalGate` that keeps the tick off the subscription still applies.
+
+Whether it is too late to reactivate, for example because the resource behind
+the subscription was released, is the host's decision; meteric reactivates any
+canceled subscription.
+
 ### Cancellation reason
 
 Pass `meta` to attach data to the cancel, a reason or a survey answer. It is

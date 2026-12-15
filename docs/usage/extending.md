@@ -25,6 +25,7 @@ All live in `Meteric\Events`. Register listeners the normal Laravel way.
 | `SubscriptionResumed` | billing resumed | `Subscription` |
 | `SubscriptionCancellationScheduled` | a future cancel was set (notice/confirmation) | `Subscription`, `CarbonImmutable $at`, `array $meta` |
 | `SubscriptionCanceled` | a subscription was terminated | `Subscription` |
+| `SubscriptionReactivated` | a canceled subscription runs again | `Subscription` |
 | `OrderCreated` | a pending order was placed | `Order` |
 | `OrderPaid` | an order was paid and materialized | `Order`, `?Invoice`, `?Payment` |
 | `SubscriptionStarted` | a paid order became a subscription (the provisioning hook) | `Order`, `Subscription`, `?Invoice` |
