@@ -8,6 +8,7 @@ use Brick\Money\Money;
 use Illuminate\Support\Collection;
 use Meteric\Contracts\TaxResolver;
 use Meteric\Enums\InvoiceState;
+use Meteric\Enums\LineKind;
 use Meteric\Models\Charge;
 use Meteric\Models\Invoice;
 use Meteric\Models\InvoiceLine;
@@ -50,8 +51,6 @@ final class LineComposer
 
         $invoice->lines()->delete();
 
-        $subtotal = Money::ofMinor(0, $currency);
-        $taxTotal = Money::ofMinor(0, $currency);
         $sort = 0;
 
         foreach ($this->lineGroups($charges) as $group) {
@@ -59,26 +58,61 @@ final class LineComposer
 
             $parent = $this->writeLine($invoice, $base, $taxContext, $currency, null, $sort);
             $sort += 100;
-            $subtotal = $subtotal->plus($parent->amount);
-            $taxTotal = $taxTotal->plus(Money::ofMinor($parent->tax_minor, $currency));
 
             $childSort = $sort - 99;
             foreach ($group as $charge) {
                 if ($charge->id === $base->id) {
                     continue;
                 }
-                $child = $this->writeLine($invoice, $charge, $taxContext, $currency, $parent->id, $childSort++);
-                $subtotal = $subtotal->plus($child->amount);
-                $taxTotal = $taxTotal->plus(Money::ofMinor($child->tax_minor, $currency));
+                $this->writeLine($invoice, $charge, $taxContext, $currency, $parent->id, $childSort++);
             }
         }
 
-        $total = $subtotal->plus($taxTotal);
+        $this->total($invoice);
+    }
+
+    /**
+     * Write a draft's totals from its lines, once its document discounts are
+     * taxed against the lines they reduce.
+     *
+     * A document discount is a negative top-level `Discount` line outside any
+     * line group: one `addLine()` wrote, or an adjuster's standalone charge.
+     * Its tax is its share of the tax on the other lines at its rate, weighed
+     * in document order (`DocumentDiscount`), so the tax at a rate never falls
+     * below zero and a discount of the whole net leaves nothing to pay.
+     */
+    public function total(Invoice $invoice): void
+    {
+        $lines = $invoice->lines()->orderBy('sort')->get();
+        $rate = fn (InvoiceLine $line): string => sprintf('%.6F', (float) $line->tax_rate);
+
+        [$discounts, $positions] = $lines->partition(fn (InvoiceLine $line): bool => $line->kind === LineKind::Discount
+            && $line->parent_id === null
+            && ($line->line_group ?? '') === ''
+            && $line->amount_minor < 0);
+
+        foreach ($discounts->groupBy($rate) as $key => $group) {
+            $pool = $positions->filter(fn (InvoiceLine $line): bool => $rate($line) === $key);
+            $taxes = DocumentDiscount::taxes(
+                (int) $pool->sum('amount_minor'),
+                (int) $pool->sum('tax_minor'),
+                $group->map(fn (InvoiceLine $line): int => -$line->amount_minor)->values()->all(),
+            );
+
+            foreach ($group->values() as $i => $line) {
+                if ($line->tax_minor !== $taxes[$i]) {
+                    $line->forceFill(['tax_minor' => $taxes[$i]])->save();
+                }
+            }
+        }
+
+        $subtotal = (int) $lines->sum('amount_minor');
+        $tax = (int) $lines->sum('tax_minor');
 
         $invoice->forceFill([
-            'subtotal_minor' => $subtotal->getMinorAmount()->toInt(),
-            'tax_minor' => $taxTotal->getMinorAmount()->toInt(),
-            'total_minor' => $total->getMinorAmount()->toInt(),
+            'subtotal_minor' => $subtotal,
+            'tax_minor' => $tax,
+            'total_minor' => $subtotal + $tax,
         ])->save();
     }
 

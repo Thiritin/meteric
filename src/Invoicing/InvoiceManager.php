@@ -1278,14 +1278,7 @@ final class InvoiceManager
     /** Recompute a draft's totals from its current lines (manual edits). */
     private function recomputeTotals(Invoice $invoice): void
     {
-        $subtotal = (int) $invoice->lines()->sum('amount_minor');
-        $tax = (int) $invoice->lines()->sum('tax_minor');
-
-        $invoice->forceFill([
-            'subtotal_minor' => $subtotal,
-            'tax_minor' => $tax,
-            'total_minor' => $subtotal + $tax,
-        ])->save();
+        $this->lines->total($invoice);
     }
 
     /**

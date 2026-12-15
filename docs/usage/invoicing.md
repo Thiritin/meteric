@@ -212,12 +212,45 @@ Meteric::removeLine($line);   // cascades its sub-lines
 - `addLine(Invoice $invoice, string $title, Money $amount, ?string $description = null, ?string $group = null, LineKind $kind = LineKind::OneOff): InvoiceLine`
   adds a top-level line with no charge behind it. Tax resolves from the account's
   context. A negative amount with `LineKind::Discount` is a discount on the
-  document: its tax is negative too, and both lower the totals.
+  document: its tax is negative too, and both lower the totals. See
+  [Document discounts](#document-discounts) for how that tax is reached.
 - `addSubLine(InvoiceLine $parent, string $title, Money $amount, ?string $description = null, LineKind $kind = LineKind::Option): InvoiceLine`
   nests a child under an existing line. The child counts toward the totals on its
   own.
 - `removeLine(InvoiceLine $line): void` deletes a line and cascades its sub-lines.
   If the line was a charge's last live line, the charge returns to `pending`.
+
+### Document discounts
+
+A document discount is a negative top-level `LineKind::Discount` line outside
+any line group: one `addLine()` wrote, or a standalone discount charge the run
+billed. Its tax is not resolved on its own amount. Each line is taxed and
+rounded by itself, so the tax on a document is the sum of those roundings, and a
+discount taxed separately could take off a cent more than the lines carry. A
+discount of the whole net would then total below zero, which
+`finalizeInvoice()` refuses.
+
+Instead, every time a draft's totals are written, each document discount takes
+off its share of the tax the other lines at its rate carry: that tax times the
+discount over their net, rounded half up. Discounts are weighed in document
+order, each against what the one before it left. A discount of the whole net
+takes off exactly the tax there is, so the document totals zero; a part never
+takes off more than its part. A discount larger than the lines at its rate takes
+off their tax and no more, and on a mixed-rate document it reduces only the tax
+at its own rate.
+
+```php
+use Meteric\Invoicing\DocumentDiscount;
+
+// Three lines of 0.13, 0.13 and 0.14 at 19% carry 0.02 + 0.02 + 0.03.
+DocumentDiscount::taxes(netMinor: 40, taxMinor: 7, discounts: [40]); // [-7]
+DocumentDiscount::taxes(netMinor: 40, taxMinor: 7, discounts: [20, 20]); // [-4, -3]
+```
+
+`DocumentDiscount::taxes()` is the same arithmetic, public for a caller that
+prices a discount before its invoice exists, such as a prepaid checkout that
+collects the reduced total first: given the net and tax the invoice will carry,
+it arrives at the figure the invoice will.
 
 ### Lines somebody typed
 
