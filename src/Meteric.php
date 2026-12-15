@@ -430,8 +430,15 @@ final class Meteric
         return app(SubscriptionManager::class)->renew($sub, $at, $late);
     }
 
-    /** Bill one item a bespoke amount (and, on a usage price, unit rate) instead of its product's published price. */
-    public function overridePrice(SubscriptionItem $item, int $amountMinor, ?string $unitRate = null, ?string $usagePercent = null): SubscriptionItem
+    /**
+     * Bill one item, addon or option a bespoke amount (and, on a usage price, unit rate) instead of its published price.
+     *
+     * @template T of SubscriptionItem|Addon|ItemOption
+     *
+     * @param  T  $item
+     * @return T
+     */
+    public function overridePrice(SubscriptionItem|Addon|ItemOption $item, int $amountMinor, ?string $unitRate = null, ?string $usagePercent = null): SubscriptionItem|Addon|ItemOption
     {
         return app(SubscriptionManager::class)->overridePrice($item, $amountMinor, $unitRate, $usagePercent);
     }
@@ -447,8 +454,15 @@ final class Meteric
         return app(SubscriptionManager::class)->repriceAccrual($item);
     }
 
-    /** Back to the product's own price; the override row is kept for history. */
-    public function clearPriceOverride(SubscriptionItem $item): SubscriptionItem
+    /**
+     * Back to the published price; the override row is kept for history.
+     *
+     * @template T of SubscriptionItem|Addon|ItemOption
+     *
+     * @param  T  $item
+     * @return T
+     */
+    public function clearPriceOverride(SubscriptionItem|Addon|ItemOption $item): SubscriptionItem|Addon|ItemOption
     {
         return app(SubscriptionManager::class)->clearPriceOverride($item);
     }

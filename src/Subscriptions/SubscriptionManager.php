@@ -1123,13 +1123,21 @@ final class SubscriptionManager
      *
      * Overriding twice replaces the amount and leaves the previous override row
      * in place: an invoice line written against it has to keep resolving.
+     *
+     * An addon or option takes an override the same way, on its own price row,
+     * and keeps it until it is cleared or the extra is rebooked.
+     *
+     * @template T of SubscriptionItem|Addon|ItemOption
+     *
+     * @param  T  $item
+     * @return T
      */
-    public function overridePrice(SubscriptionItem $item, int $amountMinor, ?string $unitRate = null, ?string $usagePercent = null): SubscriptionItem
+    public function overridePrice(SubscriptionItem|Addon|ItemOption $item, int $amountMinor, ?string $unitRate = null, ?string $usagePercent = null): SubscriptionItem|Addon|ItemOption
     {
         $base = $item->price()->first()
             ?? throw new \InvalidArgumentException('That item has no price to override.');
 
-        return DB::transaction(function () use ($item, $base, $amountMinor, $unitRate, $usagePercent): SubscriptionItem {
+        return DB::transaction(function () use ($item, $base, $amountMinor, $unitRate, $usagePercent): SubscriptionItem|Addon|ItemOption {
             $item->forceFill(['price_override_id' => $base->asOverride($amountMinor, $unitRate, $usagePercent)->id])->save();
 
             return $item->refresh();
@@ -1154,8 +1162,13 @@ final class SubscriptionManager
     /**
      * Back to the product's own price. The override row is kept, never deleted:
      * charges and invoice lines already written against it must still resolve.
+     *
+     * @template T of SubscriptionItem|Addon|ItemOption
+     *
+     * @param  T  $item
+     * @return T
      */
-    public function clearPriceOverride(SubscriptionItem $item): SubscriptionItem
+    public function clearPriceOverride(SubscriptionItem|Addon|ItemOption $item): SubscriptionItem|Addon|ItemOption
     {
         $item->forceFill(['price_override_id' => null])->save();
 

@@ -11,6 +11,7 @@ use Meteric\Enums\LineKind;
 use Meteric\Enums\OptionType;
 use Meteric\Enums\UpgradePolicy;
 use Meteric\Facades\Meteric;
+use Meteric\Models\Addon;
 use Meteric\Models\BillingAccount;
 use Meteric\Models\Charge;
 use Meteric\Models\MeterDimension;
@@ -175,4 +176,32 @@ it('rates usage at the share the override pays', function () {
     // 25 GB x 0.50 = 12.50, at 80 %.
     expect($charges[0]->amount_minor)->toBe(1000)
         ->and($charges[0]->unit_rate)->toBe('0.40000000');
+});
+
+it('overrides a booked addon and clears it back to the catalog', function () {
+    $item = obItem(obPrice(1000));
+    $addon = Meteric::addAddon($item, obPrice(400, null, 'addon'), 'ram', 2, CarbonImmutable::parse('2026-06-01Z'));
+
+    $overridden = Meteric::overridePrice($addon, 150);
+
+    expect($overridden)->toBeInstanceOf(Addon::class)
+        ->and($overridden->price->amount_minor)->toBe(150)
+        ->and(obJuly($item, LineKind::Addon))->toBe(300)
+        ->and(Meteric::clearPriceOverride($overridden)->price->amount_minor)->toBe(400);
+});
+
+it('overrides a booked option until it is chosen again', function () {
+    $base = obPrice(1000);
+    $item = obItem($base);
+    $value = obOptionValue($base, 300);
+    $option = Meteric::chooseOption($item, $value, 2, CarbonImmutable::parse('2026-06-01Z'));
+
+    Meteric::overridePrice($option, 100);
+
+    expect(obJuly($item, LineKind::Option))->toBe(200);
+
+    $rebooked = Meteric::chooseOption($item->fresh(), $value, 3, CarbonImmutable::parse('2026-07-02Z'));
+
+    expect($rebooked->fresh()->hasPriceOverride())->toBeFalse()
+        ->and($rebooked->fresh()->price->amount_minor)->toBe(300);
 });

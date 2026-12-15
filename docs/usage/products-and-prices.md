@@ -291,6 +291,18 @@ Meteric::overridePrice($item, 600);   // this item bills 6.00, whatever the plan
 Meteric::clearPriceOverride($item);   // back to the product's price
 ```
 
+A booked addon or option takes one the same way, so each extra on an item can bill its own
+agreed amount while the others follow their price rows:
+
+```php
+Meteric::overridePrice($addon, 150);    // this addon bills 1.50
+Meteric::overridePrice($option, 100);   // this option bills 1.00 per unit
+Meteric::clearPriceOverride($option);   // back to the option value's price
+```
+
+Choosing the option again, at another value or quantity, books it on the value's current
+price and drops its override.
+
 An order line can carry one from the start: `overridePrice()` on the order builder quotes
 the line at that amount and gives the item its override when the line materializes.
 
