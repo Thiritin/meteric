@@ -1271,7 +1271,10 @@ final class InvoiceManager
             'tax_rate' => $tax->rate,
             'tax_minor' => $tax->amount->getMinorAmount()->toInt(),
             'tax_label' => $tax->label,
-            'metadata' => $line->discountPercent > 0.0 ? ['discount_percent' => $line->discountPercent] : [],
+            'metadata' => array_filter([
+                'discount_percent' => $line->discountPercent > 0.0 ? $line->discountPercent : null,
+                'tax_category' => $line->taxCategory === ManualLine::NOT_SUBJECT ? ManualLine::NOT_SUBJECT : null,
+            ], fn ($v) => $v !== null),
         ]);
     }
 

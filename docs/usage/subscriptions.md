@@ -519,6 +519,17 @@ the columns existed carries `null` and is committed to nothing.
 Meteric::committedUntil($subscription);   // ?CarbonImmutable, the latest across active items
 ```
 
+```php
+$item->periodsLeftInTerm();   // int, whole periods committed after the current one
+```
+
+`SubscriptionItem::periodsLeftInTerm()` walks the item price's recurrence one
+period at a time from the end of `current_period`, the same ladder
+`Price::minimumTermEnd()` builds, and counts each step whose end falls on or
+before `committed_until`, compared by day. A twelve-period term in its first
+period has 11 left and in its last has 0. It is 0 where `committed_until` is
+null or not after the current period end, or where the price is not recurring.
+
 `cancellationOptions()` offers no boundary before that moment, and the notice
 window is then measured against the boundaries that are on offer, so notice
 attaches to the end of the term rather than to its start. Both read the **day**

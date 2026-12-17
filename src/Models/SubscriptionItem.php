@@ -177,6 +177,34 @@ class SubscriptionItem extends MetericModel
         return $this->price->amountFor((float) $this->quantity);
     }
 
+    /**
+     * Whole periods the minimum term still commits the item to after its
+     * current one, 0 where there is no term left to run.
+     *
+     * Walks the recurrence one period at a time from the current period's end,
+     * the ladder `Price::minimumTermEnd()` builds, so a clamped month end
+     * counts the same here as it did when the term was set. A step counts
+     * while it ends on or before `committed_until`, by day, as cancelling to
+     * the term end does.
+     */
+    public function periodsLeftInTerm(): int
+    {
+        $rule = $this->price?->recurrence();
+
+        if ($this->committed_until === null || $this->current_period === null || $rule === null || ! $rule->isRecurring()) {
+            return 0;
+        }
+
+        $limit = $this->committed_until->startOfDay();
+        $count = 0;
+
+        for ($end = $rule->nextEnd($this->current_period->end); $end->startOfDay()->lessThanOrEqualTo($limit); $end = $rule->nextEnd($end)) {
+            $count++;
+        }
+
+        return $count;
+    }
+
     public function hasPendingChange(): bool
     {
         return ! empty($this->pending_change);

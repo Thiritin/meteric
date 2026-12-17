@@ -12,6 +12,7 @@ use Meteric\Models\BillingAccount;
 use Meteric\Models\Price;
 use Meteric\Models\Product;
 use Meteric\Models\Subscription;
+use Meteric\Support\Period;
 
 uses(RefreshDatabase::class);
 
@@ -277,4 +278,51 @@ it('refuses a recommitment on a change that applies now', function () {
     expect(fn () => Meteric::changePlan($item, minTermPrice($product, 2400, 12), recommit: true))
         ->toThrow(InvalidArgumentException::class);
     expect($item->fresh()->pending_change)->toBeNull();
+});
+
+function termItem(string $signed, int $periods = 12, ?string $periodStart = null, ?string $periodEnd = null)
+{
+    test()->travelTo(CarbonImmutable::parse($signed.'Z'));
+    $sub = Meteric::subscribe()->account(minTermAccount())->at(CarbonImmutable::parse($signed.'Z'))
+        ->add(minTermPrice(minTermProduct($periods)), 1)->create();
+    $item = $sub->items()->first();
+
+    if ($periodStart !== null) {
+        $item->forceFill(['current_period' => Period::of(CarbonImmutable::parse($periodStart.'Z'), CarbonImmutable::parse($periodEnd.'Z'))])->save();
+    }
+
+    return $item->fresh();
+}
+
+it('counts the whole periods a term still commits an item to', function (string $start, string $end, int $left) {
+    $item = termItem('2026-06-01', 12, $start, $end);
+
+    expect($item->committed_until->toDateString())->toBe('2027-06-01')
+        ->and($item->periodsLeftInTerm())->toBe($left);
+})->with([
+    'first period' => ['2026-06-01', '2026-07-01', 11],
+    'mid term' => ['2026-12-01', '2027-01-01', 5],
+    'last period' => ['2027-05-01', '2027-06-01', 0],
+    'past the term' => ['2027-06-01', '2027-07-01', 0],
+]);
+
+it('counts a term signed on the 31st on the clamped ladder', function () {
+    $item = termItem('2026-01-31', 12);
+
+    expect($item->periodsLeftInTerm())->toBe(11);
+
+    $item->forceFill(['current_period' => Period::of(CarbonImmutable::parse('2026-02-28Z'), CarbonImmutable::parse('2026-03-28Z'))])->save();
+
+    expect($item->fresh()->periodsLeftInTerm())->toBe(10);
+});
+
+it('has no periods left without a term or a recurring price', function () {
+    expect(termItem('2026-06-01', 0)->periodsLeftInTerm())->toBe(0);
+
+    $item = termItem('2026-06-01', 12);
+    $item->forceFill(['committed_until' => null])->save();
+    expect($item->fresh()->periodsLeftInTerm())->toBe(0);
+
+    $item->forceFill(['committed_until' => CarbonImmutable::parse('2026-06-15Z')])->save();
+    expect($item->fresh()->periodsLeftInTerm())->toBe(0);
 });

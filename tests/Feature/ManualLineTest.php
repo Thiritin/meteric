@@ -226,3 +226,77 @@ it('cannot make a reverse-charged document taxable', function () {
     expect($line->tax_minor)->toBe(0)
         ->and($line->tax_rate)->toBe(0.0);
 });
+
+it('writes a not-subject line at zero tax under every treatment', function (array $profile) {
+    categoryRates();
+    $account = BillingAccount::create(['owner_type' => 'user', 'owner_id' => uniqid(), 'currency' => 'EUR', 'tax_profile' => $profile]);
+    $draft = Meteric::createInvoice($account, 'EUR');
+
+    $line = Meteric::addManualLine($draft, new ManualLine(
+        title: 'Damages',
+        unitPrice: Money::of('100.00', 'EUR'),
+        taxCategory: ManualLine::NOT_SUBJECT,
+    ));
+
+    expect(ManualLine::NOT_SUBJECT)->toBe('not_subject')
+        ->and($line->amount_minor)->toBe(10000)
+        ->and($line->tax_minor)->toBe(0)
+        ->and($line->tax_rate)->toBe(0.0)
+        ->and($line->tax_label)->toBe('Not subject to VAT')
+        ->and($line->metadata['tax_category'])->toBe('not_subject')
+        ->and($draft->fresh()->total_minor)->toBe(10000);
+})->with([
+    'domestic' => [['country' => 'DE', 'merchant_country' => 'DE']],
+    'oss' => [['country' => 'FR', 'merchant_country' => 'DE', 'oss' => true]],
+    'reverse charge' => [['country' => 'FR', 'merchant_country' => 'DE', 'b2b' => true, 'vat_id' => 'FR12345678901']],
+    'non-EU' => [['country' => 'US', 'merchant_country' => 'DE']],
+]);
+
+it('keeps the rate of a standard line beside a not-subject one', function () {
+    categoryRates();
+    $draft = Meteric::createInvoice(typedAccount(), 'EUR');
+
+    $standard = Meteric::addManualLine($draft, new ManualLine(title: 'Consulting', unitPrice: Money::of('100.00', 'EUR')));
+    $damages = Meteric::addManualLine($draft, new ManualLine(
+        title: 'Damages',
+        unitPrice: Money::of('200.00', 'EUR'),
+        taxCategory: ManualLine::NOT_SUBJECT,
+    ));
+    Meteric::addManualLine($draft, new ManualLine(title: 'Heading', kind: LineKind::Text, quantity: 0.0));
+
+    $draft = $draft->fresh();
+
+    expect($standard->tax_minor)->toBe(1900)
+        ->and($damages->tax_minor)->toBe(0)
+        ->and($standard->fresh()->metadata)->not->toHaveKey('tax_category')
+        ->and($draft->tax_minor)->toBe(1900)
+        ->and($draft->total_minor)->toBe(10000 + 20000 + 1900);
+});
+
+it('reads a gross not-subject entry as the net it already is', function () {
+    categoryRates();
+    $draft = Meteric::createInvoice(typedAccount(), 'EUR');
+
+    $line = Meteric::addManualLine($draft, new ManualLine(
+        title: 'Damages',
+        unitPrice: Money::of('119.00', 'EUR'),
+        priceIsGross: true,
+        taxCategory: ManualLine::NOT_SUBJECT,
+    ));
+
+    expect($line->amount_minor)->toBe(11900)->and($line->tax_minor)->toBe(0);
+});
+
+it('keeps the discount percent beside the tax marker', function () {
+    categoryRates();
+    $draft = Meteric::createInvoice(typedAccount(), 'EUR');
+
+    $line = Meteric::addManualLine($draft, new ManualLine(
+        title: 'Damages',
+        unitPrice: Money::of('100.00', 'EUR'),
+        discountPercent: 10.0,
+        taxCategory: ManualLine::NOT_SUBJECT,
+    ));
+
+    expect($line->metadata)->toEqual(['discount_percent' => 10.0, 'tax_category' => 'not_subject']);
+});

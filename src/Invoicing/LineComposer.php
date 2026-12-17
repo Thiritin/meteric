@@ -121,6 +121,10 @@ final class LineComposer
     {
         $invoice->recordTaxProfile($invoice->account->tax_profile ?? []);
 
+        if ($category === ManualLine::NOT_SUBJECT) {
+            return TaxResult::none($net->multipliedBy(0), 'Not subject to VAT');
+        }
+
         $context = $invoice->account->taxContext();
 
         return $this->tax->resolve($net, $category === null ? $context : $context->withCategory($category));

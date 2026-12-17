@@ -68,6 +68,16 @@ the two live drivers answer a category the same way.
 superseding a rate means closing the old row with `effective_to` and inserting a
 new one, which the rate table's `activeOn` scope reads back correctly.
 
+## Lines not subject to VAT
+
+A manual line whose `taxCategory` is `ManualLine::NOT_SUBJECT` (`'not_subject'`)
+is not a supply, such as damages, and never carries tax. The engine resolves it
+to zero with the label `Not subject to VAT` before any resolver is asked, so no
+driver and no buyer treatment (domestic, OSS, reverse charge, exempt, non-EU)
+reaches it, and none of their wording appears on it. The written line carries
+`metadata['tax_category'] = 'not_subject'` for the document to print EN 16931
+category O. See the taxCategory section of `invoicing.md`.
+
 ## An exempt buyer
 
 A buyer can hold an exemption their tax authority granted them: a diplomatic

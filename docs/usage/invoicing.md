@@ -316,6 +316,17 @@ Meteric::addManualLine($draft, ManualLine::text('Everything below is covered by 
   driver will therefore see one rate whatever category it sets, which is worth
   knowing before writing a test that appears to disprove this.
 
+- **`ManualLine::NOT_SUBJECT` marks a line that is not a supply**, such as
+  damages. `taxCategory: ManualLine::NOT_SUBJECT` (the value is `'not_subject'`)
+  writes the line at zero tax with the label `Not subject to VAT`, whatever the
+  buyer's treatment: it is settled before any resolver runs, so domestic, OSS,
+  reverse-charge and non-EU documents all print the same line, with no
+  reverse-charge or exemption wording on it. A gross entry is read as the net it
+  already is. The written `InvoiceLine` carries `metadata['tax_category'] =
+  'not_subject'`, merged with `discount_percent` where the line has one, so the
+  document can print the EN 16931 category O (not subject to VAT) for it. Other
+  lines on the same draft keep their own rate.
+
 `ManualLine::netTotal(float $rate)` and `netUnitPrice(float $rate)` are public, so
 a screen that shows a total before the line exists shows the total the line will
 have. A caller that resolves the rate itself and calls these gets the engine's

@@ -25,6 +25,14 @@ use Meteric\Enums\LineKind;
  */
 final readonly class ManualLine
 {
+    /**
+     * The reserved `taxCategory` for a line that is not a supply, such as
+     * damages. It resolves to no tax before any resolver runs, whatever the
+     * buyer's treatment, and the written line carries
+     * `metadata['tax_category'] = 'not_subject'` for the document to read.
+     */
+    public const NOT_SUBJECT = 'not_subject';
+
     public function __construct(
         public string $title,
         public ?string $description = null,
@@ -51,7 +59,7 @@ final readonly class ManualLine
          * sold, so a reduced-rate line beside a standard one is one invoice and
          * not two, and the category cannot move the document's treatment: a
          * resolver settles reverse charge and out-of-scope before it looks a
-         * rate up.
+         * rate up. `NOT_SUBJECT` is reserved and means no tax at all.
          */
         public ?string $taxCategory = null,
     ) {}
