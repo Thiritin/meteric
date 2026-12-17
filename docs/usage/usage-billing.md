@@ -228,6 +228,29 @@ $this->app->bind(UsageGate::class, fn () => new class implements UsageGate {
 
 Nothing bound bills every item's usage.
 
+### An allowance per item
+
+`included_qty` is the allowance of the product. A host that sells more allowance on
+one item, a booked traffic pack for instance, binds `Meteric\Contracts\UsageAllowance`.
+Every rating path asks it what the item may use before overage starts: `rate()`, the
+charge a rollup raises, late usage, an immediate cancel, a term switch and the usage
+lines of a preview. Nothing bound rates every item against `included_qty`.
+
+```php
+use Meteric\Contracts\UsageAllowance;
+use Meteric\Models\MeterDimension;
+use Meteric\Models\SubscriptionItem;
+
+$this->app->bind(UsageAllowance::class, fn () => new class implements UsageAllowance {
+    public function includedFor(SubscriptionItem $item, MeterDimension $dimension): float
+    {
+        return $dimension->included_qty + $item->service->bookedAllowance($dimension->key);
+    }
+});
+```
+
+A usage charge keeps the allowance it was rated against in `metadata.included`.
+
 ## Scheduling
 
 Meteric does not collect metrics or run a clock of its own. You own the schedule.

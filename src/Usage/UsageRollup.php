@@ -11,6 +11,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Meteric\Contracts\UsageAllowance;
 use Meteric\Contracts\UsageGate;
 use Meteric\Enums\Aggregation;
 use Meteric\Enums\BillingMode;
@@ -104,6 +105,7 @@ final class UsageRollup
                         'dimension' => $dimension->key,
                         'used' => $used,
                         'unit' => $dimension->unit,
+                        'included' => $dimension->included_qty,
                         'overage' => $dimension->overage($used),
                         'block_size' => $dimension->block_size,
                     ],
@@ -176,6 +178,7 @@ final class UsageRollup
                 'dimension' => $dimension->key,
                 'used' => $used,
                 'unit' => $dimension->unit,
+                'included' => $dimension->included_qty,
                 'overage' => $dimension->overage($used),
                 'block_size' => $dimension->block_size,
                 'late' => true,
@@ -210,7 +213,7 @@ final class UsageRollup
         $rated = [];
 
         foreach ($dimensionIds as $dimensionId) {
-            $dimension = Models::query(MeterDimension::class)->findOrFail($dimensionId);
+            $dimension = $this->allowed($item, Models::query(MeterDimension::class)->findOrFail($dimensionId));
             $records = Models::query(UsageRecord::class)->unbilled()
                 ->where('item_id', $item->id)
                 ->where('dimension_id', $dimension->id)
@@ -253,6 +256,16 @@ final class UsageRollup
         }
 
         return (string) BigDecimal::of($rate)->multipliedBy($percent)->dividedBy(100, 8, RoundingMode::HALF_UP);
+    }
+
+    /** The dimension carrying the allowance the bound UsageAllowance gives this item. Never saved. */
+    private function allowed(SubscriptionItem $item, MeterDimension $dimension): MeterDimension
+    {
+        if (app()->bound(UsageAllowance::class)) {
+            $dimension->included_qty = app(UsageAllowance::class)->includedFor($item, $dimension);
+        }
+
+        return $dimension;
     }
 
     /** Whether the bound UsageGate lets the item's usage be charged. */
