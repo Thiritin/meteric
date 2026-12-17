@@ -17,6 +17,21 @@ abstract class MetericModel extends Model
 
     public $timestamps = true;
 
+    /**
+     * Fixed rather than derived. HasUuids works both out from `uniqueIds()`
+     * on every call, and Eloquent asks for them on every cast attribute read
+     * through `getCasts()`, so deriving them was a share of every read.
+     */
+    public function getIncrementing(): bool
+    {
+        return false;
+    }
+
+    public function getKeyType(): string
+    {
+        return 'string';
+    }
+
     /** Table name without the schema prefix; getTable() prepends config('meteric.schema.prefix'). */
     protected string $baseTable = '';
 

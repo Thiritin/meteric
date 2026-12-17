@@ -142,13 +142,13 @@ class Product extends MetericModel
     {
         $preferred = strtoupper(trim($preferred));
 
-        if ($this->currentPrices($preferred, $purpose)->isNotEmpty()) {
+        if ($this->currentRows($preferred, $purpose)->isNotEmpty()) {
             return $preferred;
         }
 
         $default = Currencies::default();
 
-        if ($default !== $preferred && $this->currentPrices($default, $purpose)->isNotEmpty()) {
+        if ($default !== $preferred && $this->currentRows($default, $purpose)->isNotEmpty()) {
             return $default;
         }
 
@@ -167,12 +167,25 @@ class Product extends MetericModel
     {
         $epoch = CarbonImmutable::create(2000, 1, 1, 0, 0, 0, 'UTC');
 
-        return $this->currentPrices($currency, $purpose)
+        // Each price's minimum term and period end are worked out once: both
+        // read through casts and the product's config, and a shop page asks
+        // for the terms of every product it lists.
+        return new Collection($this->currentPrices($currency, $purpose)
             ->filter(fn (Price $p): bool => $p->interval !== null && $p->interval_count !== null)
-            ->map(fn (Price $p): Price => (clone $p)->setRelation('product', $this))
-            ->unique(fn (Price $p): string => $p->interval?->value.':'.$p->interval_count.':'.$p->minimumTerm())
-            ->sortBy(fn (Price $p): array => [$p->recurrence()->nextEnd($epoch)->getTimestamp(), $p->minimumTerm()])
-            ->values();
+            ->map(function (Price $p) use ($epoch): array {
+                $p = (clone $p)->setRelation('product', $this);
+                $minimum = $p->minimumTerm();
+
+                return [
+                    'price' => $p,
+                    'term' => $p->interval->value.':'.$p->interval_count.':'.$minimum,
+                    'order' => [$p->recurrence()->nextEnd($epoch)->getTimestamp(), $minimum],
+                ];
+            })
+            ->unique('term')
+            ->sortBy('order')
+            ->pluck('price')
+            ->all());
     }
 
     /**
@@ -205,26 +218,50 @@ class Product extends MetericModel
      */
     private function currentPrices(string $currency, PricePurpose $purpose): Collection
     {
-        $prices = $this->relationLoaded('prices')
-            ? $this->prices->filter(fn (Price $p): bool => $p->scope === PriceScope::Catalog
-                && $p->valid_to === null
-                && $p->currency === $currency
-                && $p->purpose === $purpose)
-            : $this->prices()
+        // sortBy builds each key once; a comparator would parse valid_from on every
+        // comparison. The stored value is parsed natively: building a Carbon
+        // instance per row through the cast cost more than the rest of pricing
+        // a product list.
+        return $this->currentRows($currency, $purpose)
+            ->sortBy(function (Price $p): array {
+                $from = $p->getAttributes()['valid_from'] ?? null;
+
+                return [
+                    $from === null ? PHP_INT_MAX : -(float) ($from instanceof \DateTimeInterface ? $from : new \DateTimeImmutable($from))->format('U.u'),
+                    $p->minimum_term_periods ?? -1,
+                    $p->id,
+                ];
+            })
+            ->values();
+    }
+
+    /**
+     * The rows `currentPrices()` returns, unordered. A loaded relation is
+     * filtered on the stored values rather than the cast ones: the relation
+     * holds every currency and every superseded row, and casting four
+     * attributes of each was most of what pricing a product list cost.
+     *
+     * @return Collection<int, Price>
+     */
+    private function currentRows(string $currency, PricePurpose $purpose): Collection
+    {
+        if (! $this->relationLoaded('prices')) {
+            return $this->prices()
                 ->catalog()
                 ->whereNull('valid_to')
                 ->where('currency', $currency)
                 ->where('purpose', $purpose->value)
                 ->get();
+        }
 
-        // sortBy builds each key once; a comparator would cast valid_from on every comparison.
-        return $prices
-            ->sortBy(fn (Price $p): array => [
-                $p->valid_from ? -$p->valid_from->getPreciseTimestamp() : PHP_INT_MAX,
-                $p->minimum_term_periods ?? -1,
-                $p->id,
-            ])
-            ->values();
+        return $this->prices->filter(function (Price $p) use ($currency, $purpose): bool {
+            $row = $p->getAttributes();
+
+            return ($row['scope'] ?? null) === PriceScope::Catalog->value
+                && ($row['valid_to'] ?? null) === null
+                && ($row['currency'] ?? null) === $currency
+                && ($row['purpose'] ?? null) === $purpose->value;
+        });
     }
 
     public function isMetered(): bool
@@ -235,7 +272,7 @@ class Product extends MetericModel
     /** Downgrade policy for this product (config 'downgrade' key); defaults to defer. */
     public function downgradePolicy(): DowngradePolicy
     {
-        return DowngradePolicy::tryFrom($this->config['downgrade'] ?? '')
+        return DowngradePolicy::tryFrom($this->configValue('downgrade') ?? '')
             ?? DowngradePolicy::Defer;
     }
 
@@ -246,7 +283,7 @@ class Product extends MetericModel
      */
     public function cancelNoticeDays(): int
     {
-        return max(0, (int) ($this->config['cancel_notice_days'] ?? static::catalogDefaults()->cancelNoticeDays() ?? 0));
+        return max(0, (int) ($this->configValue('cancel_notice_days') ?? static::catalogDefaults()->cancelNoticeDays() ?? 0));
     }
 
     /**
@@ -256,7 +293,18 @@ class Product extends MetericModel
      */
     public function minimumTerm(): int
     {
-        return max(0, (int) ($this->config['minimum_term_periods'] ?? static::catalogDefaults()->minimumTermPeriods() ?? 0));
+        return max(0, (int) ($this->configValue('minimum_term_periods') ?? static::catalogDefaults()->minimumTermPeriods() ?? 0));
+    }
+
+    /**
+     * One key of `config`. `$this->config[$key] ?? ...` would decode the
+     * column twice, once for the isset and once for the read.
+     */
+    private function configValue(string $key): mixed
+    {
+        $config = $this->config;
+
+        return $config[$key] ?? null;
     }
 
     /**
