@@ -52,7 +52,7 @@ class Product extends MetericModel
     /** @return HasMany<Price, $this> */
     public function prices(): HasMany
     {
-        return $this->hasMany(Models::for(Price::class), 'product_id');
+        return $this->hasMany(Models::for(Price::class), 'product_id')->chaperone('product');
     }
 
     /** @return HasMany<MeterDimension, $this> */

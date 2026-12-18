@@ -66,7 +66,7 @@ class ProductOption extends MetericModel
     /** @return HasMany<ProductOptionValue, $this> */
     public function values(): HasMany
     {
-        return $this->hasMany(Models::for(ProductOptionValue::class), 'option_id')->orderBy('sort');
+        return $this->hasMany(Models::for(ProductOptionValue::class), 'option_id')->chaperone('option')->orderBy('sort');
     }
 
     /**

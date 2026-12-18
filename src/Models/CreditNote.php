@@ -45,7 +45,7 @@ class CreditNote extends MetericModel
     /** @return HasMany<CreditNoteLine, $this> */
     public function lines(): HasMany
     {
-        return $this->hasMany(Models::for(CreditNoteLine::class), 'credit_note_id')->orderBy('sort');
+        return $this->hasMany(Models::for(CreditNoteLine::class), 'credit_note_id')->chaperone('creditNote')->orderBy('sort');
     }
 
     /** @return HasMany<Refund, $this> */

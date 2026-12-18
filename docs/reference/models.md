@@ -12,6 +12,7 @@ helper methods you actually call.
 
 - **Columns:** `type`, `slug`, `name`, `pricing_model`, `is_proratable`, `config` (array).
 - **Relationships:** `prices()`, `meterDimensions()`, `options()`, `addons()` (`ProductAddon` rows), `billable()` (morph).
+- **Inverse relations:** `prices()` sets each loaded price's `product`, `ProductOption::values()` each value's `option`, and `CreditNote::lines()` each line's `creditNote`, so a child reading its parent back (`Price::minimumTerm()`, `ProductOptionValue::isBookable()`) runs no query. A serialized child carries its parent's attributes under that key.
 - **Config:** the keys the package reads are validated on write. `config['downgrade']` must be a valid `DowngradePolicy` value, and `config['cancel_notice_days']` and `config['minimum_term_periods']` non-negative integers, or the assignment throws `InvalidArgumentException`. Other keys (your own host settings) pass through untouched.
 - **Helpers:**
   - `priceFor(string $currency, PricePurpose $purpose = Recurring, ?Interval $interval = null, ?int $intervalCount = null): ?Price`: latest open price for a currency and purpose, narrowed to one term when an interval is given.
