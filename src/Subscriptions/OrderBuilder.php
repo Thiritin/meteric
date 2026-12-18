@@ -282,6 +282,49 @@ final class OrderBuilder
         return $this->price($at, $currency, $this->taxContext ?? $account?->taxContext() ?? new TaxContext)->quote;
     }
 
+    /**
+     * Quote the cart as quote() would, and again once per variant. Each closure
+     * gets a copy of the cart and adds addons, options or discounts to its last
+     * item; every quote is the one quote() would give for that copy. The cart's
+     * own lines are priced once for all of them, so a variant costs only what
+     * it adds.
+     *
+     * @template TKey of array-key
+     *
+     * @param  array<TKey,\Closure(self):mixed>  $variants
+     * @return array{0:Quote,1:array<TKey,Quote>}
+     */
+    public function quoteVariants(array $variants): array
+    {
+        $at = $this->at ?? $this->clock->now();
+        $account = $this->account ?? $this->findAccount();
+        $currency = $this->currency ?? $account->currency ?? config('meteric.currency', 'EUR');
+        $last = $this->currentKey();
+
+        $rows = array_map(function (\Closure $variant) use ($last): array {
+            $copy = clone $this;
+            $variant($copy);
+
+            if (! $this->sharesAllBut($copy, $last)) {
+                throw new \LogicException('A variant may only add addons, options or discounts to the last item.');
+            }
+
+            return $copy->items[$last];
+        }, $variants);
+
+        return $this->pricer->quoteVariants(
+            cart: $this->items,
+            variants: $rows,
+            currency: $currency,
+            at: $at,
+            anchorMode: $this->anchorMode,
+            anchorDay: $this->anchorDay,
+            firstPeriod: $this->firstPeriod,
+            trialDays: $this->trialDays,
+            taxContext: $this->taxContext ?? $account?->taxContext() ?? new TaxContext,
+        );
+    }
+
     public function create(): Order
     {
         $at = $this->at ?? $this->clock->now();
@@ -346,6 +389,18 @@ final class OrderBuilder
         if ($max !== null && $qty > $max) {
             throw new \InvalidArgumentException("{$what} quantity {$qty} is above the maximum {$max}.");
         }
+    }
+
+    /** The copy differs from this cart only in the extras on its last item. */
+    private function sharesAllBut(self $copy, int $last): bool
+    {
+        $extras = ['addons' => true, 'options' => true, 'discounts' => true];
+
+        return array_slice($copy->items, 0, $last) === array_slice($this->items, 0, $last)
+            && array_key_last($copy->items) === $last
+            && array_diff_key($copy->items[$last], $extras) === array_diff_key($this->items[$last], $extras)
+            && [$copy->account, $copy->currency, $copy->anchorMode, $copy->anchorDay, $copy->firstPeriod, $copy->trialDays, $copy->at, $copy->taxContext]
+                === [$this->account, $this->currency, $this->anchorMode, $this->anchorDay, $this->firstPeriod, $this->trialDays, $this->at, $this->taxContext];
     }
 
     private function currentKey(): int

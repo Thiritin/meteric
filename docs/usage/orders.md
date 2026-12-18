@@ -108,6 +108,35 @@ $quote->recurringGross(); // Money, the regular period price with tax
 $quote->toArray();       // the same shape create() stores in quote_snapshot
 ```
 
+### Quoting variants of the cart
+
+A page that prices every choice against one basket, such as each option value
+or addon next to a plan, can ask for all of them in one call.
+`quoteVariants()` takes a list of closures. Each closure receives a copy of the
+builder and adds addons, options or discounts to the last item. The call
+returns the cart's own quote and one quote per closure, under the same keys.
+
+```php
+[$base, $quotes] = Meteric::createOrder($customer)
+    ->add($term)
+    ->quoteVariants([
+        'backups' => fn (OrderBuilder $b) => $b->bookAddon($backupsAddon),
+        'ipv4x4' => fn (OrderBuilder $b) => $b->chooseOption($ipv4Value, qty: 4),
+    ]);
+
+$quotes['backups']->dueNowTotal->minus($base->dueNowTotal); // what booking backups adds
+```
+
+Each variant quote is identical to calling `quote()` on that cart, including
+tax, proration, trials, billing in arrears, setup fees, price overrides and
+discounts. The items before the last one and the last item's own price are
+priced once and shared, so a variant costs only what it adds.
+
+A closure that changes anything else throws a `LogicException`: another item,
+the last item's price, quantity or override, the account, currency, anchor,
+first period, trial, tax or quote time. To compare those, call `quote()` once
+per cart.
+
 ### Setup fees
 
 A `setup_fee_minor` on the base price, or on an option's price, is frozen with

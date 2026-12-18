@@ -63,12 +63,54 @@ final class CheckoutPricer
     }
 
     /**
+     * The cart's quote, then one quote per variant: the cart with its last row
+     * replaced by the variant, which adds addons, options or discounts to that
+     * row and changes nothing else. The rows before it and the last row's own
+     * line are priced once, so a variant costs only what it adds.
+     *
+     * @param  non-empty-list<array<string,mixed>>  $cart
+     * @param  array<array-key,array<string,mixed>>  $variants  each a last row, shaped like a cart row
+     * @return array{0:Quote,1:array<array-key,Quote>}
+     */
+    public function quoteVariants(
+        array $cart,
+        array $variants,
+        string $currency,
+        CarbonImmutable $at,
+        AnchorMode $anchorMode,
+        ?int $anchorDay,
+        FirstPeriodPolicy $firstPeriod,
+        int $trialDays,
+        TaxContext $taxContext,
+    ): array {
+        $terms = new CheckoutTerms($currency, $at, $anchorMode, $anchorDay, $firstPeriod, $trialDays, $taxContext);
+
+        $last = array_pop($cart);
+        $rows = array_map(fn (array $row): PricedRow => $this->priceRow($row, $terms), $cart);
+        $basis = $this->basis($last, $terms);
+        $quote = fn (array $row): Quote => $this->quote([...$rows, $this->assemble($row, $basis, $terms)], $terms);
+
+        return [$quote($last), array_map($quote, $variants)];
+    }
+
+    /**
      * Price one cart row: the frozen base amount plus its addons and options,
      * the display line with tax, and the deltas the cart totals fold up.
      *
      * @param  array{price:Price,qty:float,resource:?Model,label:?string,group:?string,addons:list<array{price:Price,group:?string,qty:float}>,options:list<array{key:string,value:string,type:string,price:?Price,qty:float,min:?float,max:?float,label:?string}>,discounts?:list<DiscountSpec>,override_minor?:int,override_unit_rate?:?string,override_usage_percent?:?string}  $row
      */
     private function priceRow(array $row, CheckoutTerms $terms): PricedRow
+    {
+        return $this->assemble($row, $this->basis($row, $terms), $terms);
+    }
+
+    /**
+     * The row's base line, setup fee and periods, none of which its addons,
+     * options or discounts move.
+     *
+     * @param  array<string,mixed>  $row
+     */
+    private function basis(array $row, CheckoutTerms $terms): RowBasis
     {
         $zero = $terms->zero();
         $price = $row['price'];
@@ -82,8 +124,42 @@ final class CheckoutPricer
 
         [$dueNow, $kind, $covers, $ongoing, $usage] = $this->priceBase($price, $qty, $terms);
 
+        $full = $price->amountFor($qty);
+        $setup = $price->hasSetupFee() ? $price->setupFee() : $zero;
+        $arrears = $this->inArrears($price);
+        $label = $row['label'] ?? $price->product->name ?? 'Item';
+        $baseParts = $arrears ? [] : [$dueNow];
+
+        return new RowBasis(
+            price: $price,
+            full: $full,
+            dueNow: $dueNow,
+            kind: $kind,
+            covers: $covers,
+            ongoing: $ongoing,
+            usage: $usage,
+            arrears: $arrears,
+            setup: $setup,
+            setupTax: $this->taxOn([$setup], $terms),
+            recurringTax: $price->isRecurring() ? $this->taxOn([$full], $terms) : null,
+            label: $label,
+            line: new QuoteLine($label, $kind, $qty, $this->sum($baseParts, $terms), $this->taxOn($baseParts, $terms), covers: $covers),
+        );
+    }
+
+    /**
+     * The row on its basis: its addons and options priced and taxed one
+     * charge at a time, as the invoice raises them, and its discounts on the
+     * totals they make.
+     *
+     * @param  array<string,mixed>  $row
+     */
+    private function assemble(array $row, RowBasis $basis, CheckoutTerms $terms): PricedRow
+    {
+        $price = $basis->price;
+
         $addons = array_map(
-            fn (array $addon): array => $this->priceAddon($addon, $price->amountFor($qty), $terms),
+            fn (array $addon): array => $this->priceAddon($addon, $basis->full, $terms),
             $row['addons'],
         );
         $options = array_map(
@@ -92,15 +168,16 @@ final class CheckoutPricer
         );
 
         // The parts of the row, one per charge the order raises: the invoice
-        // taxes and rounds each on its own line.
-        $setup = $price->hasSetupFee() ? $price->setupFee() : $zero;
+        // taxes and rounds each on its own line, so the basis's own parts keep
+        // the tax they were given and only the extras add theirs.
         $extras = $this->amounts([...$addons, ...$options], 'amount_minor', $terms);
-        $dueParts = [$dueNow, ...$extras];
-        $setupParts = [$setup, ...$this->amounts([...$addons, ...$options], 'setup_minor', $terms)];
+        $extraSetups = $this->amounts([...$addons, ...$options], 'setup_minor', $terms);
+        $dueParts = [$basis->dueNow, ...$extras];
+        $setupParts = [$basis->setup, ...$extraSetups];
         // Ongoing per-period price (display only): full base + full extras.
-        $recurringParts = $price->isRecurring() ? [$price->amountFor($qty), ...$extras] : [];
+        $recurringParts = $price->isRecurring() ? [$basis->full, ...$extras] : [];
 
-        if ($this->inArrears($price)) {
+        if ($basis->arrears) {
             $addons = array_map(fn (array $a): array => ['amount_minor' => 0] + $a, $addons);
             $options = array_map(fn (array $o): array => ['amount_minor' => 0] + $o, $options);
             $dueParts = [];
@@ -110,56 +187,52 @@ final class CheckoutPricer
         $rowSetup = $this->sum($setupParts, $terms);
         $recurring = $this->sum($recurringParts, $terms);
 
-        $label = $row['label'] ?? $price->product->name ?? 'Item';
-
         // One line per addon and option, as the invoice carries them.
         $extraLines = [];
 
         foreach ($addons as $i => $addon) {
-            $extraLines[] = $this->extraLine($row['addons'][$i]['price']->product->name ?? 'Addon', LineKind::Addon, $addon, $covers, $terms);
+            $extraLines[] = $this->extraLine($row['addons'][$i]['price']->product->name ?? 'Addon', LineKind::Addon, $addon, $basis->covers, $terms);
         }
 
         foreach ($options as $option) {
-            $extraLines[] = $this->extraLine($option['label'] ?? ucfirst($option['key']), LineKind::Option, $option, $covers, $terms);
+            $extraLines[] = $this->extraLine($option['label'] ?? ucfirst($option['key']), LineKind::Option, $option, $basis->covers, $terms);
         }
 
-        $baseParts = $this->inArrears($price) ? [] : [$dueNow];
-
-        $discounts = $this->priceDiscounts($row['discounts'] ?? [], $rowDueNow, $rowSetup, $recurring, $price, $ongoing, $terms);
+        $discounts = $this->priceDiscounts($row['discounts'] ?? [], $rowDueNow, $rowSetup, $recurring, $price, $basis->ongoing, $terms);
 
         return new PricedRow(
             content: [
                 'product_id' => $price->product_id,
                 ...$this->priceKeys($price),
-                'quantity' => $qty,
+                'quantity' => $row['qty'],
                 'label' => $row['label'] ?? null,
                 'group' => $row['group'] ?? null,
                 'resource_type' => $row['resource']?->getMorphClass(),
                 'resource_id' => $row['resource'] !== null ? (string) $row['resource']->getKey() : null,
-                'amount_minor' => $dueNow->getMinorAmount()->toInt(),
-                'setup_minor' => $setup->getMinorAmount()->toInt(),
-                'kind' => $kind->value,
-                'covers' => $covers?->toArray(),
+                'amount_minor' => $basis->dueNow->getMinorAmount()->toInt(),
+                'setup_minor' => $basis->setup->getMinorAmount()->toInt(),
+                'kind' => $basis->kind->value,
+                'covers' => $basis->covers?->toArray(),
                 'addons' => $addons,
                 'options' => $options,
                 'discounts' => $discounts['frozen'],
             ],
-            line: new QuoteLine($label, $kind, $qty, $this->sum($baseParts, $terms), $this->taxOn($baseParts, $terms), covers: $covers),
+            line: $basis->line,
             extraLines: array_values(array_filter($extraLines)),
             dueNow: $rowDueNow->plus($rowSetup)->minus($discounts['off']),
             recurring: $recurring,
             interval: $price->isRecurring() ? $price->interval?->value : null,
             intervalCount: $price->isRecurring() ? $price->interval_count : null,
-            nextChargeAt: $price->isRecurring() ? $ongoing?->end : null,
-            estimated: $usage,
+            nextChargeAt: $price->isRecurring() ? $basis->ongoing?->end : null,
+            estimated: $basis->usage,
             setupLine: $rowSetup->isPositive()
-                ? new QuoteLine($label.' setup', LineKind::Setup, 1, $rowSetup, $this->taxOn($setupParts, $terms))
+                ? new QuoteLine($basis->label.' setup', LineKind::Setup, 1, $rowSetup, $basis->setupTax->plus($this->taxOn($extraSetups, $terms)))
                 : null,
             discountLines: $discounts['lines'],
             recurringDiscount: $discounts['recurring'],
             discountUntil: $discounts['until'],
             discountOpenEnded: $discounts['open_ended'],
-            recurringTax: $this->taxOn($recurringParts, $terms),
+            recurringTax: $basis->recurringTax === null ? $terms->zero() : $basis->recurringTax->plus($this->taxOn($extras, $terms)),
         );
     }
 
@@ -285,11 +358,31 @@ final class CheckoutPricer
     }
 
     /**
-     * Fold the priced rows into the quote and the frozen cart totals.
+     * Fold the priced rows into the frozen cart: the quote and its totals.
      *
      * @param  list<PricedRow>  $rows
      */
     private function freeze(array $rows, CheckoutTerms $terms): FrozenCart
+    {
+        $quote = $this->quote($rows, $terms);
+
+        return new FrozenCart(
+            contents: array_map(fn (PricedRow $r): array => $r->content, $rows),
+            subtotalMinor: $quote->dueNowSubtotal->getMinorAmount()->toInt(),
+            taxMinor: $quote->dueNowTax->getMinorAmount()->toInt(),
+            totalMinor: $quote->dueNowTotal->getMinorAmount()->toInt(),
+            recurringTotalMinor: $quote->recurringTotal->getMinorAmount()->toInt(),
+            quote: $quote,
+            quoteSnapshot: $quote->toArray(),
+        );
+    }
+
+    /**
+     * Fold the priced rows into the quote.
+     *
+     * @param  list<PricedRow>  $rows
+     */
+    private function quote(array $rows, CheckoutTerms $terms): Quote
     {
         $zero = $terms->zero();
 
@@ -332,7 +425,7 @@ final class CheckoutPricer
             }
         }
 
-        $quote = new Quote(
+        return new Quote(
             currency: $terms->currency,
             dueNowSubtotal: $subtotal,
             dueNowTax: $taxTotal,
@@ -347,16 +440,6 @@ final class CheckoutPricer
             recurringDiscount: $recurringDiscount,
             discountUntil: $openEnded ? null : $discountUntil,
             recurringTax: $recurringTax,
-        );
-
-        return new FrozenCart(
-            contents: array_map(fn (PricedRow $r): array => $r->content, $rows),
-            subtotalMinor: $subtotal->getMinorAmount()->toInt(),
-            taxMinor: $taxTotal->getMinorAmount()->toInt(),
-            totalMinor: $subtotal->plus($taxTotal)->getMinorAmount()->toInt(),
-            recurringTotalMinor: $recurring->getMinorAmount()->toInt(),
-            quote: $quote,
-            quoteSnapshot: $quote->toArray(),
         );
     }
 
