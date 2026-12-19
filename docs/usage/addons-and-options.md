@@ -57,7 +57,8 @@ $addon = Meteric::setAddonQuantity($addon, 160); // charges 60 GB for the rest o
 
 The difference between the two period totals
 (`amountForQuantity(new) - amountForQuantity(old)`) is prorated over what is left of
-the period, so tiers, allowances and caps are honoured. Growing books a charge of kind
+the period, so tiers, allowances and caps are honoured. An item renewed ahead is
+charged for [every period already paid](/usage/plan-changes#periods-paid-ahead). Growing books a charge of kind
 `addon`; shrinking is refunded or forfeited under the downgrade policy. Later renewals bill the new quantity. A relative addon
 ignores its quantity, so only the row changes and nothing is charged. An addon that is
 no longer active throws `InvalidArgumentException`.

@@ -84,7 +84,9 @@ To show or collect a change before it is made, ask for the lines it will bill:
 app(ChargeAccruer::class)->changeLines($item, [$upgrade, $addon]); // [['amount' => Money, 'discount' => ?Discount], ...], net
 ```
 
-Pass the prorated amounts in the order they are booked. Each comes back followed
+Pass the prorated amounts in the order they are booked. A `Money` is read as part
+of `current_period`; pass the list from `Meteric::previewChange()` for an item
+[renewed ahead](/usage/plan-changes#periods-paid-ahead). Each comes back followed
 by what every running discount takes off it, the same calculation the change is
 billed with. Nothing is written. Tax each line alone, as the invoice does.
 

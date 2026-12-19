@@ -24,6 +24,7 @@ use Meteric\Models\ProductOptionValue;
 use Meteric\Models\SubscriptionItem;
 use Meteric\Proration\Prorator;
 use Meteric\Support\Models;
+use Meteric\Support\Period;
 
 /**
  * Mid-cycle item mutations: addons, configurable options, quantity. An increase
@@ -65,8 +66,8 @@ final class ItemManager
             if ($group !== null) {
                 foreach ($item->addons()->where('group_key', $group)->where('state', ItemState::Active->value)->get() as $old) {
                     if ($discard) {
-                        $value = $this->prorate($item, $this->addonFull($item, $old->price, (float) $old->quantity), $at);
-                        $replaced = $replaced === null ? $value : $replaced->plus($value);
+                        $value = $this->addonFull($item, $old->price, (float) $old->quantity);
+                        $replaced = $replaced?->plus($value) ?? $value;
                         $this->unused->discard($item, 'addon', $old->id, $this->addonFull($item, $price, $qty), $at);
                         $old->forceFill(['state' => ItemState::Canceled])->save();
 
@@ -86,17 +87,16 @@ final class ItemManager
             ]);
 
             $desc = $price->isRelative() ? $price->percentLabel().'% of '.($item->product->name ?? 'plan') : ($price->product->name ?? 'Addon');
-            $owed = $this->prorate($item, $this->addonFull($item, $price, $qty), $at);
+            $delta = $this->addonFull($item, $price, $qty);
+            $delta = $replaced === null ? $delta : $delta->minus($replaced);
 
-            if ($replaced === null) {
-                $this->charge($item, 'addon', $addon->id, LineKind::Addon, $owed, $desc, from: $at);
-            } elseif ($owed->isGreaterThan($replaced)) {
-                $this->charge($item, 'addon', $addon->id, LineKind::Addon, $owed->minus($replaced), $desc, from: $at);
+            if ($delta->isPositive()) {
+                $this->chargeChange($item, 'addon', $addon->id, LineKind::Addon, $delta, $desc, $at);
             }
 
             // One-time setup fee, charged once when the addon is booked.
             if ($price->hasSetupFee()) {
-                $this->charge($item, 'addon', $addon->id, LineKind::Setup, $price->setupFee(), ($price->product->name ?? 'Addon').' setup', covers: false);
+                $this->charge($item, 'addon', $addon->id, LineKind::Setup, $price->setupFee(), ($price->product->name ?? 'Addon').' setup');
             }
 
             return $addon;
@@ -169,7 +169,7 @@ final class ItemManager
                 $delta = $price->amountForQuantity($qty)->minus($price->amountForQuantity((float) $addon->quantity));
 
                 if ($delta->isPositive()) {
-                    $this->charge($item, 'addon', $addon->id, LineKind::Addon, $this->prorate($item, $delta, $at), $price->product->name ?? 'Addon', from: $at);
+                    $this->chargeChange($item, 'addon', $addon->id, LineKind::Addon, $delta, $price->product->name ?? 'Addon', $at);
                 } elseif ($delta->isNegative() && $refund) {
                     $this->refund->issue($item, $this->prorate($item, $delta->abs(), $at), $price->product->name ?? 'Addon');
                 } elseif ($delta->isNegative()) {
@@ -221,7 +221,7 @@ final class ItemManager
 
             // One-time setup fee, charged once when the option is first added.
             if ($price !== null && $existing === null && $price->hasSetupFee()) {
-                $this->charge($item, 'item_option', $option->id, LineKind::Setup, $price->setupFee(), ucfirst($key).' setup', covers: false);
+                $this->charge($item, 'item_option', $option->id, LineKind::Setup, $price->setupFee(), ucfirst($key).' setup');
             }
 
             // The difference between the two totals (correct for volume tiers,
@@ -234,7 +234,7 @@ final class ItemManager
             };
 
             if ($delta?->isPositive()) {
-                $this->charge($item, 'item_option', $option->id, LineKind::Option, $this->prorate($item, $delta, $at), ucfirst($key), from: $at);
+                $this->chargeChange($item, 'item_option', $option->id, LineKind::Option, $delta, ucfirst($key), $at);
             } elseif ($delta?->isNegative() && $refund) {
                 $this->refund->issue($item, $this->prorate($item, $delta->abs(), $at), ucfirst($key));
             } elseif ($delta?->isNegative()) {
@@ -309,7 +309,7 @@ final class ItemManager
             $delta = $item->price->amountFor($newQty)->minus($item->price->amountFor((float) $item->quantity));
 
             if ($delta->isPositive()) {
-                $this->charge($item, 'subscription_item', $item->id, LineKind::Prorated, $this->prorate($item, $delta, $at), 'Quantity change', from: $at);
+                $this->chargeChange($item, 'subscription_item', $item->id, LineKind::Prorated, $delta, 'Quantity change', $at);
             } elseif ($delta->isNegative() && $refund) {
                 $this->refund->issue($item, $this->prorate($item, $delta->abs(), $at), 'Quantity change');
             } elseif ($delta->isNegative()) {
@@ -348,6 +348,7 @@ final class ItemManager
         $this->accruer->settle($item, $at, ChargeReason::Change);
     }
 
+    /** The rest of `current_period`, which is as far as a Refund reaches. */
     private function prorate(SubscriptionItem $item, Money $full, CarbonImmutable $at): Money
     {
         // In arrears a change bills nothing now: settle() charged the old setup up to
@@ -366,18 +367,25 @@ final class ItemManager
     }
 
     /**
-     * A mid-period charge keeps the whole period as `covers`, so repricing and
-     * the invoice read it as that period's, and records in `metadata.from` the
-     * instant it bills from, which is what `unusedCharges()` prorates over.
+     * Charge a change worth $full per period, one charge per paid period. Each
+     * keeps the whole period as `covers`, so repricing and the invoice read it
+     * as that period's, and records in `metadata.from` the instant it bills
+     * from, which is what `unusedCharges()` prorates over.
      */
-    private function charge(SubscriptionItem $item, string $originType, string $originId, LineKind $kind, Money $amount, string $desc, bool $covers = true, ?CarbonImmutable $from = null): void
+    private function chargeChange(SubscriptionItem $item, string $originType, string $originId, LineKind $kind, Money $full, string $desc, CarbonImmutable $at): void
     {
-        if ($amount->isZero()) {
-            return;
+        foreach ($this->accruer->changeWindows($item, $full, $at) as $window) {
+            $this->accruer->discountChange($item, [
+                $this->charge($item, $originType, $originId, $kind, $window->amount, $desc, $window->covers, ['from' => $at->toIso8601String()]),
+            ]);
         }
+    }
 
-        $charge = Charge::pendingForItem($item, [
-            ...($covers && $from !== null ? ['metadata' => ['from' => $from->toIso8601String()]] : []),
+    /** @param  array<string, mixed>  $metadata */
+    private function charge(SubscriptionItem $item, string $originType, string $originId, LineKind $kind, Money $amount, string $desc, ?Period $covers = null, array $metadata = []): Charge
+    {
+        return Charge::pendingForItem($item, [
+            ...($metadata === [] ? [] : ['metadata' => $metadata]),
             'origin_type' => $originType,
             'origin_id' => $originId,
             'kind' => $kind,
@@ -385,12 +393,8 @@ final class ItemManager
             'quantity' => 1,
             'unit_minor' => $amount->getMinorAmount()->toInt(),
             'amount_minor' => $amount->getMinorAmount()->toInt(),
-            'covers' => $covers ? $item->current_period : null,
+            'covers' => $covers,
             'idempotency_key' => 'item_'.Str::uuid()->toString(),
         ], ChargeReason::Change);
-
-        if ($covers) {
-            $this->accruer->discountChange($item, [$charge]);
-        }
     }
 }

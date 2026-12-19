@@ -9,8 +9,11 @@ use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Meteric\Accounts\AccountTransfer;
+use Meteric\Charges\ChargeAccruer;
 use Meteric\Charges\UnusedCharge;
 use Meteric\Charges\UnusedCharges;
+use Meteric\Charges\WindowAmount;
+use Meteric\Contracts\Clock;
 use Meteric\Contracts\InvoiceDriver;
 use Meteric\Enums\DiscountsOnSwitch;
 use Meteric\Enums\DiscountState;
@@ -517,6 +520,19 @@ final class Meteric
     public function unusedCharges(SubscriptionItem $item, ?CarbonImmutable $at = null): array
     {
         return app(UnusedCharges::class)->for($item, $at);
+    }
+
+    /**
+     * What a change that adds $full to each period of $item charges from $at,
+     * one entry per paid period and before discounts: the arithmetic of a
+     * prorated upgrade, a booked addon and a dearer option. Writes nothing.
+     * `ChargeAccruer::changeLines()` takes the list and adds the discounts.
+     *
+     * @return list<WindowAmount>
+     */
+    public function previewChange(SubscriptionItem $item, Money $full, ?CarbonImmutable $at = null): array
+    {
+        return app(ChargeAccruer::class)->changeWindows($item, $full, $at ?? app(Clock::class)->now());
     }
 
     /**

@@ -72,6 +72,7 @@ account pays no VAT, so gross equals net unless the row says otherwise.
 | Flow | Billing method | What happens to the money | Test |
 |------|----------------|---------------------------|------|
 | Upgrade | Prepaid monthly or yearly, Prorate | One prorated line for the price difference over the rest of the period. | `tests/Scenarios/UpgradeScenarioTest.php` |
+| Upgrade | Prepaid, renewed ahead | One line for the rest of the running period and one for each later period already paid. | `tests/Feature/PaidAheadChangeTest.php` |
 | Upgrade | Prepaid, Defer | Nothing now; the renewal bills the new plan. A pending change can be withdrawn. | `tests/Scenarios/UpgradeScenarioTest.php` |
 | Upgrade | Prepaid, Discard | Nothing now; the item moves at once and the renewal bills the new plan. | `tests/Scenarios/UpgradeScenarioTest.php` |
 | Upgrade or downgrade | Postpaid flat | The old price is billed at the change for the part already run, the new price for the rest at the period end. | `tests/Scenarios/UpgradeScenarioTest.php` |

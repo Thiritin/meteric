@@ -660,23 +660,19 @@ final class SubscriptionManager
     }
 
     /**
-     * Prorate upgrade: one line for the difference over the rest of the cycle.
+     * Prorate upgrade: one line per paid period for the difference over the rest of it.
      * An unused-old credit beside a prorated-new charge puts a negative line on
      * the invoice for money nobody gets back, and rounds twice.
      */
     private function prorateChange(SubscriptionItem $item, Price $newPrice, CarbonImmutable $at): SubscriptionItem
     {
         return DB::transaction(function () use ($item, $newPrice, $at): SubscriptionItem {
-            $sub = $item->subscription;
-            $period = $item->current_period;
             $qty = (float) $item->quantity;
+            $delta = $newPrice->amountFor($qty)->minus($item->price->amountFor($qty));
 
-            // A trial has billed nothing; its first period bills the new plan whole.
-            if ($period !== null && ! $sub->onTrialAt($at)) {
-                $net = $this->prorator->swap($period, $at, $item->price->amountFor($qty), $newPrice->amountFor($qty));
-
-                if ($net->isPositive()) {
-                    $this->prorationCharge($item, $net, 'Upgrade '.($newPrice->product->name ?? 'plan'));
+            if ($item->current_period !== null) {
+                foreach ($this->accruer->changeWindows($item, $delta, $at) as $window) {
+                    $this->prorationCharge($item, $window->amount, 'Upgrade '.($newPrice->product->name ?? 'plan'), $window->covers);
                 }
             }
 
@@ -1274,7 +1270,7 @@ final class SubscriptionManager
             $item->forceFill(['current_period' => $preview->period])->save();
 
             if ($prorate && $preview->kind === LineKind::Prorated && $preview->amount->isPositive()) {
-                $this->prorationCharge($item, $preview->amount, 'Extended '.$name);
+                $this->prorationCharge($item, $preview->amount, 'Extended '.$name, $item->current_period);
             }
 
             $sub = $item->subscription;
@@ -1600,9 +1596,9 @@ final class SubscriptionManager
     /**
      * Every caller of this is a plan change settling mid-cycle, never a
      * renewal: the charge it writes is for a swap already delivered into
-     * the running period, not for a period not yet bought.
+     * a period already paid, not for a period not yet bought.
      */
-    private function prorationCharge(SubscriptionItem $item, Money $amount, string $desc): void
+    private function prorationCharge(SubscriptionItem $item, Money $amount, string $desc, Period $covers): void
     {
         $charge = Charge::pendingForItem($item, [
             'kind' => LineKind::Prorated,
@@ -1611,7 +1607,7 @@ final class SubscriptionManager
             'unit' => $item->price->interval?->value,
             'unit_minor' => $amount->getMinorAmount()->toInt(),
             'amount_minor' => $amount->getMinorAmount()->toInt(),
-            'covers' => $item->current_period,
+            'covers' => $covers,
             'idempotency_key' => 'prorate_'.Str::uuid()->toString(),
         ], ChargeReason::Change);
 

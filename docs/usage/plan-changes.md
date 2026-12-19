@@ -43,12 +43,13 @@ and how it is billed.
 
 | Case | Effect |
 |------|--------|
-| `Prorate` (default) | Charge the difference between the new and the old plan, prorated over the rest of the cycle, as one line. The item moves to the new price right away. |
+| `Prorate` (default) | Charge the difference between the new and the old plan, prorated over the rest of the cycle, as one line per period already paid. The item moves to the new price right away. |
 | `Defer` | Swap at the next renewal. Keep the current plan until then. No money moves mid-cycle. |
 | `Discard` | Swap now and charge nothing for the rest of the cycle. The customer keeps what they paid for the old plan and runs on the better one until the next renewal, which bills the new plan in full. |
 
 The default prorated upgrade settles the difference for the rest of the period
-as one `Prorated` line, rounded once. It writes no credit line for the unused old
+as one `Prorated` line, rounded once. An item renewed ahead gets one line for
+each [period already paid](#periods-paid-ahead). It writes no credit line for the unused old
 plan, so the invoice carries no negative line for money that is not paid back.
 The discounts that already reduced the running period apply to the line as they
 did at renewal, and none spends a term:
@@ -80,6 +81,32 @@ forfeits the unused value of the plan they leave, upwards they get the better
 plan for what they already paid. Neither writes a proration line, so a free
 upgrade produces no zero-amount rows on the next invoice. The renewal after it
 bills the new plan in full.
+
+### Periods paid ahead
+
+An item can be renewed several periods ahead. `current_period` is then the last
+period paid, and a change made today runs through all of them. Upgrades, booked
+addons, dearer options and higher quantities charge the rest of the running period
+and every later paid period in full, one charge each:
+
+```php
+// €10 → €20 plan on June 16, with July and August already paid:
+// €5 for June, €10 for July, €10 for August.
+$item = Meteric::changePlan($item, $biggerPrice);
+```
+
+Each charge has its own period in `covers` and takes the discounts that reduced
+that period. Read the amounts before the change with `previewChange()`, where
+`$full` is the difference for one whole period:
+
+```php
+$windows = Meteric::previewChange($item, $full);
+$windows[0]->covers; // the running period
+$windows[0]->amount; // Money, before discounts
+```
+
+A refund under `DowngradePolicy::Refund` returns the unused value of
+`current_period` alone.
 
 ## Downgrades
 

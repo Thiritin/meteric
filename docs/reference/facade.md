@@ -51,6 +51,14 @@ the unused value of one origin above `$now`, its new full-period amount, or all
 of it when null. Writes nothing. See
 [What a Discard change gives up](/usage/plan-changes#what-a-discard-change-gives-up).
 
+#### `previewChange(SubscriptionItem $item, Money $full, ?CarbonImmutable $at = null): array`
+
+What a change that adds `$full` to each period would charge from `$at`: one
+`WindowAmount` (`covers`, `amount`) per period already paid, before discounts.
+It is empty in arrears and on trial, where the period end bills the change.
+Writes nothing. See
+[Periods paid ahead](/usage/plan-changes#periods-paid-ahead).
+
 #### `overridePrice(SubscriptionItem $item, int $amountMinor): SubscriptionItem`
 
 Bill one item a custom amount from its next accrual. A plan change, a deferred

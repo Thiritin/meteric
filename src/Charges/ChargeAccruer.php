@@ -535,16 +535,73 @@ final class ChargeAccruer
     }
 
     /**
-     * Discounts on charges a change raised inside the item's running period.
+     * What a change worth $full per period costs from $at on: the rest of the
+     * running period, then every period already paid ahead, one entry each.
+     * Nothing in arrears or on trial, where the period end bills the change.
+     *
+     * @return list<WindowAmount>
+     */
+    public function changeWindows(SubscriptionItem $item, Money $full, CarbonImmutable $at): array
+    {
+        if ($this->inArrears($item) || $item->subscription->onTrialAt($at)) {
+            return [];
+        }
+        if ($item->current_period === null) {
+            return $full->isZero() ? [] : [new WindowAmount(null, $full)];
+        }
+
+        $windows = array_map(
+            fn (Period $period): WindowAmount => new WindowAmount($period, $this->prorator->for($period, $at, $full)->amount()),
+            $this->paidWindows($item, $at),
+        );
+
+        return array_values(array_filter($windows, fn (WindowAmount $window): bool => ! $window->amount->isZero()));
+    }
+
+    /**
+     * The item's periods from the one running at $at through `current_period`,
+     * which is the last one paid.
+     *
+     * @return list<Period>
+     */
+    private function paidWindows(SubscriptionItem $item, CarbonImmutable $at): array
+    {
+        $last = $item->current_period;
+        if ($at >= $last->start) {
+            return [$last];
+        }
+
+        $windows = [$last];
+        $earlier = Models::query(BillingPeriod::class)
+            ->where('item_id', $item->id)
+            ->whereNull('dimension_id')
+            ->whereRaw('lower(covers) < ?', [$last->start])
+            ->orderByRaw('lower(covers) desc')
+            ->get();
+
+        foreach ($earlier as $row) {
+            // rebasePeriod() moves a period's end without its row, so a period runs to the next one's start.
+            $end = $windows[0]->start;
+            if ($end <= $at) {
+                break;
+            }
+            array_unshift($windows, new Period($row->covers->start, $end));
+        }
+
+        return $windows;
+    }
+
+    /**
+     * Discounts on charges a change raised inside one paid period of the item.
      * Only a discount that already reduced the period applies, as it did at
      * the renewal, and none spends a term.
      *
-     * @param  list<Charge>  $charges
+     * @param  list<Charge>  $charges  all of the same period
      * @return list<Charge>
      */
     public function discountChange(SubscriptionItem $item, array $charges): array
     {
-        $period = $item->current_period;
+        $period = $charges === [] ? null : $charges[0]->covers;
 
         return $period === null ? [] : $this->billDiscounts($item, $period, $charges, ChargeReason::Change, $period, opens: false);
     }
@@ -557,22 +614,26 @@ final class ChargeAccruer
      *
      * A setup fee is not discounted inside a period and stays with the caller.
      *
-     * @param  list<Money>  $charges
+     * A `Money` belongs to `current_period`, a `WindowAmount` to its own.
+     *
+     * @param  list<Money|WindowAmount>  $charges
      * @return list<array{amount:Money,discount:?Discount}>
      */
     public function changeLines(SubscriptionItem $item, array $charges): array
     {
-        $period = $item->current_period;
         $lines = $spent = $taken = [];
 
         foreach ($charges as $charge) {
-            $lines[] = ['amount' => $charge, 'discount' => null];
-            $offs = $period === null ? [] : $this->discountOffs($item, $charge->getMinorAmount()->toInt(), $period, false, null, $spent, $taken);
+            $charge = $charge instanceof Money ? new WindowAmount($item->current_period, $charge) : $charge;
+            $period = $charge->covers;
+            $key = $period?->toRange() ?? '';
+            $lines[] = ['amount' => $charge->amount, 'discount' => null];
+            $offs = $period === null ? [] : $this->discountOffs($item, $charge->amount->getMinorAmount()->toInt(), $period, false, null, $spent, $taken[$key] ?? []);
 
             foreach ($offs as ['discount' => $discount, 'off' => $off]) {
                 if ($off > 0) {
-                    $lines[] = ['amount' => Money::ofMinor(-$off, $charge->getCurrency()), 'discount' => $discount];
-                    $taken[$discount->id] = ($taken[$discount->id] ?? 0) + $off;
+                    $lines[] = ['amount' => Money::ofMinor(-$off, $charge->amount->getCurrency()), 'discount' => $discount];
+                    $taken[$key][$discount->id] = ($taken[$key][$discount->id] ?? 0) + $off;
                 }
             }
         }
