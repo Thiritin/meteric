@@ -13,6 +13,7 @@ use Meteric\Enums\FirstPeriodPolicy;
 use Meteric\Enums\UpgradePolicy;
 use Meteric\Facades\Meteric;
 use Meteric\Models\BillingAccount;
+use Meteric\Models\BillingPeriod;
 use Meteric\Models\Charge;
 use Meteric\Models\Price;
 use Meteric\Models\Product;
@@ -122,3 +123,40 @@ it('gives up the later periods of a change too', function () {
 
     expect(Meteric::forfeits($item->refresh(), 'addon', $addon->id, at: $at)->getMinorAmount()->toInt())->toBe(2500);
 });
+
+it('bills the running period when no row reserves it', function (bool $charged) {
+    $item = paItem(paPrice(3000));
+    $rows = BillingPeriod::where('item_id', $item->id);
+    if ($charged) {
+        $rows->whereRaw("lower(covers) < '2026-07-01T00:00:00Z'")->delete();
+    } else {
+        $rows->delete();
+        Charge::where('origin_id', $item->id)->delete();
+    }
+
+    Meteric::addAddon($item, paPrice(1000, 'addon'), at: CarbonImmutable::parse('2026-06-16T00:00:00Z'));
+
+    expect(paPending())->toBe([['2026-06-01', 500], ['2026-07-01', 1000], ['2026-08-01', 1000]]);
+})->with(['charged' => true, 'imported' => false]);
+
+it('measures a period on another term against the price of the new one', function (bool $reserved) {
+    $monthly = paPrice(3000);
+    $yearly = paPrice(36500);
+    $yearly->update(['interval' => 'year']);
+    $item = Meteric::subscribe()
+        ->account(BillingAccount::create(['owner_type' => 'user', 'owner_id' => '1', 'currency' => 'EUR']))
+        ->firstPeriod(FirstPeriodPolicy::FullPeriod)
+        ->at(CarbonImmutable::parse('2026-06-01T00:00:00Z'))
+        ->add($monthly)
+        ->create()->items->first();
+    $item->update(['price_id' => $yearly->id]);
+    Meteric::renew($item->subscription->fresh(), CarbonImmutable::parse('2026-07-01T00:00:00Z'));
+    if (! $reserved) {
+        BillingPeriod::where('item_id', $item->id)->delete();
+    }
+
+    $windows = Meteric::previewChange($item->fresh(), $yearly->amountFor(1), CarbonImmutable::parse('2026-06-16T00:00:00Z'));
+
+    expect(array_map(fn (WindowAmount $w): array => [$w->covers->start->toDateString(), $w->amount->getMinorAmount()->toInt()], $windows))
+        ->toBe([['2026-06-01', 1500], ['2026-07-01', 36500]]);
+})->with([true, false]);

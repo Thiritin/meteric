@@ -551,7 +551,7 @@ final class ChargeAccruer
         }
 
         $windows = array_map(
-            fn (Period $period): WindowAmount => new WindowAmount($period, $this->prorator->for($period, $at, $full)->amount()),
+            fn (Period $period): WindowAmount => new WindowAmount($period, $this->windowAmount($item, $period, $full, $at)),
             $this->paidWindows($item, $at),
         );
 
@@ -588,7 +588,50 @@ final class ChargeAccruer
             array_unshift($windows, new Period($row->covers->start, $end));
         }
 
+        // An order reserves no row for its first period, an import none at all.
+        $end = $windows[0]->start;
+        if ($end > $at) {
+            $covers = Models::query(Charge::class)
+                ->where('origin_type', 'subscription_item')
+                ->where('origin_id', $item->id)
+                ->where('state', '!=', ChargeState::Void->value)
+                ->whereRaw('covers @> ?::timestamptz', [$at])
+                ->orderBy('created_at')
+                ->first()?->covers;
+            if ($covers !== null) {
+                array_unshift($windows, new Period($covers->start, $end));
+            }
+        }
+
+        $recurrence = $item->price->recurrence();
+        while ($recurrence->isRecurring() && $windows[0]->start > $at) {
+            $end = $windows[0]->start;
+            array_unshift($windows, new Period($recurrence->previousStart($end), $end));
+        }
+
         return $windows;
+    }
+
+    /**
+     * $full is per period of the current price. An earlier period may have run
+     * on another term, so its share is measured against the price's own cycle.
+     */
+    private function windowAmount(SubscriptionItem $item, Period $window, Money $full, CarbonImmutable $at): Money
+    {
+        $recurrence = $item->price->recurrence();
+        $start = $window->start;
+        $end = $window->end;
+
+        if (
+            $end == $item->current_period?->end
+            || ! $recurrence->isRecurring()
+            || $recurrence->nextEnd($start) == $end
+            || $recurrence->previousStart($end) == $start
+        ) {
+            return $this->prorator->for($window, $at, $full)->amount();
+        }
+
+        return $this->prorator->share($full, $window->remainingSecondsFrom($at), $recurrence->period($start)->totalSeconds());
     }
 
     /**

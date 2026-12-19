@@ -105,6 +105,9 @@ $windows[0]->covers; // the running period
 $windows[0]->amount; // Money, before discounts
 ```
 
+A paid period that ran on another term, such as a running month before a renewed
+year, costs its remaining time as a share of one period of the current price.
+
 A refund under `DowngradePolicy::Refund` returns the unused value of
 `current_period` alone.
 

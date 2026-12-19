@@ -32,4 +32,10 @@ final class Prorator
 
         return $newFull->minus($oldFull)->multipliedBy((string) $ratio, $this->rounding);
     }
+
+    /** $full is the amount for $cycleSeconds, $seconds may be longer. */
+    public function share(Money $full, int $seconds, int $cycleSeconds): Money
+    {
+        return $full->multipliedBy($seconds)->dividedBy($cycleSeconds, $this->rounding);
+    }
 }
