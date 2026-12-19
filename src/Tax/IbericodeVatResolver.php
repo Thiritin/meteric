@@ -10,7 +10,7 @@ use Ibericode\Vat\Countries;
 use Ibericode\Vat\Rates;
 use Ibericode\Vat\Validator;
 use InvalidArgumentException;
-use Meteric\Contracts\TaxResolver;
+use Meteric\Contracts\ProportionalTaxResolver;
 use Throwable;
 
 /**
@@ -27,7 +27,7 @@ use Throwable;
  *    to standard, the same way `DatabaseTaxResolver` does, so a caller can set a
  *    category without knowing which destinations define one.
  */
-final class IbericodeVatResolver implements TaxResolver
+final class IbericodeVatResolver implements ProportionalTaxResolver
 {
     public function __construct(
         private Rates $rates,

@@ -25,6 +25,7 @@ use Meteric\Invoicing\InvoiceManager;
 use Meteric\Invoicing\LineComposer;
 use Meteric\Invoicing\NullLineLabeller;
 use Meteric\Pricing\CheckoutPricer;
+use Meteric\Pricing\TermSheet;
 use Meteric\Proration\Prorator;
 use Meteric\Quoting\QuoteBuilder;
 use Meteric\Subscriptions\ItemManager;
@@ -139,10 +140,13 @@ final class MetericServiceProvider extends ServiceProvider
             defaultCurrency: $app['config']['meteric.currency'] ?? 'EUR',
         ));
 
+        $this->app->singleton(TermSheet::class, fn ($app) => new TermSheet($app->make(TaxResolver::class)));
+
         $this->app->singleton(CheckoutPricer::class, fn ($app) => new CheckoutPricer(
             planner: $app->make(PeriodPlanner::class),
             prorator: $app->make(Prorator::class),
             tax: $app->make(TaxResolver::class),
+            sheet: $app->make(TermSheet::class),
         ));
 
         $this->app->singleton(OrderManager::class, fn ($app) => new OrderManager(

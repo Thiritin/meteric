@@ -197,6 +197,10 @@ then by minimum term. Where two current rows describe the same term, the newer
 interval; when several share it, it takes the newest, then the lowest own
 `minimum_term_periods` (unset first).
 
+`Meteric::termsOf($products, $currency)` returns `terms()` for a whole list of
+products from one statement, keyed by product id. To get each term's quote
+with it, see [Quoting every term of a product list](orders.md#quoting-every-term-of-a-product-list).
+
 `termCatalog($currency, $qty)` renders the same list as JSON-ready rows for a
 term picker, each priced at `$qty`:
 

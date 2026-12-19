@@ -15,10 +15,14 @@ use Meteric\Enums\BillingMode;
 use Meteric\Enums\DiscountTarget;
 use Meteric\Enums\FirstPeriodPolicy;
 use Meteric\Enums\LineKind;
+use Meteric\Enums\PricePurpose;
+use Meteric\Enums\PricingModel;
 use Meteric\Models\Price;
+use Meteric\Models\Product;
 use Meteric\Proration\Prorator;
 use Meteric\Quoting\Quote;
 use Meteric\Quoting\QuoteLine;
+use Meteric\Quoting\TermQuote;
 use Meteric\Support\Period;
 use Meteric\Tax\TaxContext;
 
@@ -40,6 +44,7 @@ final class CheckoutPricer
         private PeriodPlanner $planner,
         private Prorator $prorator,
         private TaxResolver $tax,
+        private TermSheet $sheet,
     ) {}
 
     /**
@@ -91,6 +96,87 @@ final class CheckoutPricer
         $quote = fn (array $row): Quote => $this->quote([...$rows, $this->assemble($row, $basis, $terms)], $terms);
 
         return [$quote($last), array_map($quote, $variants)];
+    }
+
+    /**
+     * The terms of each product, each with the quote `price()` gives a cart
+     * holding that term alone at quantity one. A term billed in advance for one
+     * whole first period at a flat or per-unit price takes its amounts from the
+     * sheet's statement; any other is priced as a cart row.
+     *
+     * @param  iterable<Product>  $products
+     * @return array<string,list<TermQuote>> by product id, each list in `Product::terms()` order
+     */
+    public function quoteTerms(
+        iterable $products,
+        PricePurpose $purpose,
+        string $currency,
+        CarbonImmutable $at,
+        AnchorMode $anchorMode,
+        ?int $anchorDay,
+        FirstPeriodPolicy $firstPeriod,
+        int $trialDays,
+        TaxContext $taxContext,
+    ): array {
+        $terms = new CheckoutTerms($currency, $at, $anchorMode, $anchorDay, $firstPeriod, $trialDays, $taxContext);
+        $plans = [];
+        $quotes = [];
+
+        foreach ($this->sheet->read($products, $currency, $purpose, $taxContext) as $productId => $sheet) {
+            foreach ($sheet as $term) {
+                $quotes[$productId][] = new TermQuote($term->price, function () use ($term, $terms, &$plans): Quote {
+                    $price = $term->price;
+                    $row = ['price' => $price, 'qty' => 1.0, 'resource' => null, 'label' => null, 'group' => null, 'addons' => [], 'options' => [], 'discounts' => []];
+                    $plan = $plans[$price->interval->value.':'.$price->interval_count]
+                        ??= $this->planner->plan($terms->at, $price->recurrence(), $terms->anchorMode, $terms->anchorDay, $terms->firstPeriod);
+                    $basis = $this->sheetBasis($term, $plan->charges, $plan->ongoing, $terms);
+
+                    return $this->quote([$basis === null ? $this->priceRow($row, $terms) : $this->assemble($row, $basis, $terms)], $terms);
+                });
+            }
+        }
+
+        return $quotes;
+    }
+
+    /**
+     * `basis()` for a sheet term from the figures its statement worked out, or
+     * null where the term needs the planner's proration, a tier table, a trial
+     * or postpaid billing, which only `basis()` prices.
+     *
+     * @param  list<PlannedPeriod>  $charges
+     */
+    private function sheetBasis(SheetTerm $term, array $charges, ?Period $ongoing, CheckoutTerms $terms): ?RowBasis
+    {
+        $price = $term->price;
+        $tiered = in_array($price->pricing_model, [PricingModel::Volume, PricingModel::Tiered], true) && ($price->tiers ?? []) !== [];
+
+        if ($terms->trialing() || $tiered || $price->pricing_model->isUsageBased() || $this->inArrears($price)
+            || count($charges) !== 1 || $charges[0]->free || $charges[0]->prorated) {
+            return null;
+        }
+
+        $money = fn (int $minor): Money => Money::ofMinor($minor, $terms->currency);
+        $full = $money($term->fullMinor);
+        $setup = $price->hasSetupFee() ? $price->setupFee() : $terms->zero();
+        $tax = $term->taxMinor === null ? $this->taxOn([$full], $terms) : $money($term->taxMinor);
+        $label = $price->product->name ?? 'Item';
+
+        return new RowBasis(
+            price: $price,
+            full: $full,
+            dueNow: $full,
+            kind: $charges[0]->kind,
+            covers: $charges[0]->period,
+            ongoing: $ongoing,
+            usage: false,
+            arrears: false,
+            setup: $setup,
+            setupTax: $term->setupTaxMinor === null ? $this->taxOn([$setup], $terms) : $money($term->setupTaxMinor),
+            recurringTax: $tax,
+            label: $label,
+            line: new QuoteLine($label, $charges[0]->kind, 1.0, $full, $tax, covers: $charges[0]->period),
+        );
     }
 
     /**

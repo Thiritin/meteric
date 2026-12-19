@@ -5,9 +5,9 @@ declare(strict_types=1);
 namespace Meteric\Tax;
 
 use Brick\Money\Money;
-use Meteric\Contracts\TaxResolver;
+use Meteric\Contracts\ProportionalTaxResolver;
 
-final class NullTaxResolver implements TaxResolver
+final class NullTaxResolver implements ProportionalTaxResolver
 {
     public function resolve(Money $net, TaxContext $context): TaxResult
     {

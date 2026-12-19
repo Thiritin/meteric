@@ -19,6 +19,7 @@ use Meteric\Enums\InvoiceSchedule;
 use Meteric\Enums\InvoiceSplit;
 use Meteric\Enums\LateRenewal;
 use Meteric\Enums\LineKind;
+use Meteric\Enums\PricePurpose;
 use Meteric\Enums\UpgradePolicy;
 use Meteric\Exceptions\AccountNotTransferable;
 use Meteric\Exceptions\PaymentNotReversible;
@@ -36,6 +37,7 @@ use Meteric\Models\ItemOption;
 use Meteric\Models\Order;
 use Meteric\Models\Payment;
 use Meteric\Models\Price;
+use Meteric\Models\Product;
 use Meteric\Models\ProductOptionValue;
 use Meteric\Models\Refund;
 use Meteric\Models\Subscription;
@@ -43,6 +45,8 @@ use Meteric\Models\SubscriptionItem;
 use Meteric\Models\UsageRecord;
 use Meteric\Pricing\Currencies;
 use Meteric\Pricing\DiscountSpec;
+use Meteric\Pricing\SheetTerm;
+use Meteric\Pricing\TermSheet;
 use Meteric\Quoting\QuoteBuilder;
 use Meteric\Subscriptions\ItemManager;
 use Meteric\Subscriptions\OrderBuilder;
@@ -136,6 +140,20 @@ final class Meteric
     public function currencies(): array
     {
         return Currencies::configured();
+    }
+
+    /**
+     * `Product::terms()` of every listed product, from one statement.
+     *
+     * @param  iterable<Product>  $products
+     * @return array<string,list<Price>> by product id; a product with no term has no key
+     */
+    public function termsOf(iterable $products, string $currency, PricePurpose $purpose = PricePurpose::Recurring): array
+    {
+        return array_map(
+            fn (array $terms): array => array_map(fn (SheetTerm $term): Price => $term->price, $terms),
+            app(TermSheet::class)->read($products, $currency, $purpose, null),
+        );
     }
 
     /**

@@ -6,7 +6,7 @@ namespace Meteric\Tax;
 
 use Brick\Math\RoundingMode;
 use Brick\Money\Money;
-use Meteric\Contracts\TaxResolver;
+use Meteric\Contracts\ProportionalTaxResolver;
 
 /**
  * EU VAT (default driver).
@@ -21,7 +21,7 @@ use Meteric\Contracts\TaxResolver;
  * Rate table is data the host keeps current; pass it in via config. Defaults
  * cover the common standard rates as a starting point.
  */
-final class EuVatResolver implements TaxResolver
+final class EuVatResolver implements ProportionalTaxResolver
 {
     /** @param array<string,float> $rates ISO country => standard rate */
     public function __construct(

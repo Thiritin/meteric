@@ -218,6 +218,15 @@ Bind your own resolver by implementing `Meteric\Contracts\TaxResolver` and
 adding it to the `tax.drivers` map. Keeping rates legally correct is the host's
 responsibility; the engine makes it manageable.
 
+Every built-in driver also implements `Meteric\Contracts\ProportionalTaxResolver`.
+It adds no method and makes one promise: in one context the tax on any amount
+is that amount times `resolve()->rate`, rounded half up, taken on the amount
+itself or, in a tax-inclusive context, on the amount divided by one plus the
+rate and rounded half up. `OrderBuilder::quoteTerms()` taxes a whole price list
+in SQL on that promise. Implement it on your own resolver only where the
+promise holds for every amount; a resolver without it is still correct there
+and is asked once per amount.
+
 ## Passing tax context
 
 The resolver needs to know where the customer is. A `BillingAccount` carries a

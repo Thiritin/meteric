@@ -11,17 +11,20 @@ use Meteric\Contracts\Clock;
 use Meteric\Enums\AnchorMode;
 use Meteric\Enums\FirstPeriodPolicy;
 use Meteric\Enums\OrderState;
+use Meteric\Enums\PricePurpose;
 use Meteric\Events\OrderCreated;
 use Meteric\Exceptions\CatalogRowInactive;
 use Meteric\Models\BillingAccount;
 use Meteric\Models\Order;
 use Meteric\Models\Price;
+use Meteric\Models\Product;
 use Meteric\Models\ProductAddon;
 use Meteric\Models\ProductOptionValue;
 use Meteric\Pricing\CheckoutPricer;
 use Meteric\Pricing\DiscountSpec;
 use Meteric\Pricing\FrozenCart;
 use Meteric\Quoting\Quote;
+use Meteric\Quoting\TermQuote;
 use Meteric\Support\Models;
 use Meteric\Tax\TaxContext;
 
@@ -317,6 +320,35 @@ final class OrderBuilder
             variants: $rows,
             currency: $currency,
             at: $at,
+            anchorMode: $this->anchorMode,
+            anchorDay: $this->anchorDay,
+            firstPeriod: $this->firstPeriod,
+            trialDays: $this->trialDays,
+            taxContext: $this->taxContext ?? $account?->taxContext() ?? new TaxContext,
+        );
+    }
+
+    /**
+     * The terms of each listed product in the cart's currency, each with the
+     * quote `quote()` would give this cart with that term as its only item.
+     * One statement reads and prices them all. See docs/usage/orders.md.
+     *
+     * @param  iterable<Product>  $products
+     * @return array<string,list<TermQuote>> by product id, in `Product::terms()` order; a product with no term has no key
+     */
+    public function quoteTerms(iterable $products, PricePurpose $purpose = PricePurpose::Recurring): array
+    {
+        if ($this->items !== []) {
+            throw new \LogicException('quoteTerms() prices each term alone, so the cart must hold no item.');
+        }
+
+        $account = $this->account ?? $this->findAccount();
+
+        return $this->pricer->quoteTerms(
+            products: $products,
+            purpose: $purpose,
+            currency: $this->currency ?? $account->currency ?? config('meteric.currency', 'EUR'),
+            at: $this->at ?? $this->clock->now(),
             anchorMode: $this->anchorMode,
             anchorDay: $this->anchorDay,
             firstPeriod: $this->firstPeriod,

@@ -6,9 +6,9 @@ namespace Meteric\Tax;
 
 use Brick\Math\RoundingMode;
 use Brick\Money\Money;
-use Meteric\Contracts\TaxResolver;
+use Meteric\Contracts\ProportionalTaxResolver;
 
-final class FlatRateTaxResolver implements TaxResolver
+final class FlatRateTaxResolver implements ProportionalTaxResolver
 {
     public function __construct(private float $rate = 0.19) {}
 

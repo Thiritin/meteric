@@ -9,7 +9,7 @@ use Brick\Money\Money;
 use Carbon\CarbonImmutable;
 use Ibericode\Vat\Countries;
 use Ibericode\Vat\Validator;
-use Meteric\Contracts\TaxResolver;
+use Meteric\Contracts\ProportionalTaxResolver;
 use Meteric\Models\TaxRate;
 use Meteric\Models\TaxRegistration;
 use Meteric\Support\Models;
@@ -25,7 +25,7 @@ use Throwable;
  * (Switzerland, UK, …) are added manually. EU cross-border B2B reverse charge is
  * confirmed via VIES when a validator is available.
  */
-final class DatabaseTaxResolver implements TaxResolver
+final class DatabaseTaxResolver implements ProportionalTaxResolver
 {
     public function __construct(
         private Countries $countries = new Countries,

@@ -137,6 +137,40 @@ the last item's price, quantity or override, the account, currency, anchor,
 first period, trial, tax or quote time. To compare those, call `quote()` once
 per cart.
 
+### Quoting every term of a product list
+
+A page that lists many products with a price per term, such as a plan picker,
+reads the terms and their quotes in one statement instead of loading every
+price row and quoting each term on its own.
+
+```php
+$sheet = Meteric::createOrder($customer)
+    ->account($account)
+    ->quoteTerms($products);
+
+foreach ($sheet[$product->id] ?? [] as $term) {
+    $term->price;                 // the Price, with its product set
+    $term->quote()->dueNowTotal;  // the quote of a cart holding that term alone
+}
+```
+
+The statement selects the rows `Product::terms()` would, in the same order,
+and works out each row's period amount at quantity one, the tax on it and the
+tax on its setup fee. A product with no term in the cart's currency has no key.
+`quote()` on a term assembles the `Quote` when it is first read, and it is
+identical to `createOrder()->add($term->price)->quote()` under the same
+account, currency, tax context, anchor, first period, trial and quote time.
+
+The statement prices a term billed in advance for one whole first period at a
+flat or per-unit price. A prorated first period, a trial, a tier table, a usage
+price and a price billed in arrears are priced by the same code as `quote()`
+when the term's quote is read. The tax is worked out in SQL only where the
+resolver implements `Meteric\Contracts\ProportionalTaxResolver`, see
+[Tax](tax.md#other-drivers); any other resolver is asked per amount.
+
+The cart must hold no item: `quoteTerms()` throws a `LogicException` otherwise.
+`Meteric::termsOf($products, $currency)` reads the same terms without quotes.
+
 ### Setup fees
 
 A `setup_fee_minor` on the base price, or on an option's price, is frozen with
