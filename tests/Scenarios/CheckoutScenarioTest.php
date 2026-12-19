@@ -165,8 +165,10 @@ it('quotes a basket with addon, option and discount, freezes it, and invoices th
         ->and($order->total_minor)->toBe($subtotal + $tax);
 
     $invoice = Invoice::findOrFail(Meteric::payOrder($order, $order->total())->invoice_id);
+    $addonLine = $invoice->lines()->where('kind', LineKind::Addon)->firstOrFail();
 
     expect(Story::lines($invoice))->toBe($lines)
+        ->and($addonLine->description)->toBe('Backup slot')
         ->and($invoice->subtotal_minor)->toBe($subtotal)
         ->and($invoice->tax_minor)->toBe($tax)
         ->and($invoice->total_minor)->toBe($subtotal + $tax)

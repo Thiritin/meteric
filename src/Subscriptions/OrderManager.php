@@ -349,8 +349,13 @@ final class OrderManager
                 'state' => ItemState::Active,
             ]);
 
+            $price = $addonModel->price;
+            $desc = $price !== null && $price->isRelative()
+                ? $price->percentLabel().'% of '.($item->product->name ?? 'plan')
+                : ($addonModel->product->name ?? 'Addon');
+
             $this->charge($item, 'addon', $addonModel->id, LineKind::Addon, (int) $addon['amount_minor'],
-                $item->lineTitle(), $covers, (float) $addon['quantity']);
+                $desc, $covers, (float) $addon['quantity']);
 
             // Orders frozen before an addon carried a setup fee owe nothing here.
             if ((int) ($addon['setup_minor'] ?? 0) > 0) {
