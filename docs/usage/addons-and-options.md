@@ -298,7 +298,9 @@ them instead of hardcoding slugs.
 
 `ProductAddon` links a base product to an addon product: `group_key` (members
 of a group are mutually exclusive, the same key the booked `Addon` carries),
-`required`, `min_qty`, `max_qty`, `sort`. `Product::addons()` lists them.
+`required`, `min_qty`, `max_qty`, `sort`. `metadata` is a JSON object meteric never
+reads, for the host app's own data about the link, such as the form section the addon is
+shown in; it defaults to `{}`. `Product::addons()` lists them.
 
 ```php
 use Meteric\Models\ProductAddon;
@@ -325,7 +327,7 @@ the base. An addon with no price on that term is not bookable on it.
 
 `Product::addonCatalog(Price $term, float $qty = 1)` renders the bookable addons
 for one term as JSON-ready rows: `product_id`, `slug`, `label`, `group_key`,
-`required`, `min`, `max`, plus the price fields of `Price::toDisplay()`
+`required`, `min`, `max`, `metadata`, plus the price fields of `Price::toDisplay()`
 (`price_id`, `amount_minor`, `amount`, `interval`, `setup_fee_minor`, …). Relative
 addons are priced against the term's base amount. Addons without a price on the
 term are left out.

@@ -67,6 +67,18 @@ it('lists the bookable addons priced on the chosen term', function () {
         ->and($onYearly[0]['interval'])->toBe('year');
 });
 
+it('keeps host-app metadata on an addon link and in its catalog row', function () {
+    $vps = catProduct();
+    $monthly = catPrice($vps, 1000);
+    $ip = catProduct('ipv4');
+    catPrice($ip, 200);
+    $link = ProductAddon::create(['product_id' => $vps->id, 'addon_product_id' => $ip->id, 'metadata' => ['section' => 'network']]);
+
+    expect($link->fresh()->metadata)->toBe(['section' => 'network'])
+        ->and($vps->addonCatalog($monthly)[0]['metadata'])->toBe(['section' => 'network'])
+        ->and(ProductAddon::create(['product_id' => $vps->id, 'addon_product_id' => catProduct('backup')->id])->fresh()->metadata)->toBe([]);
+});
+
 it('prefers an addon-purpose price and prices a relative addon against the base', function () {
     $vps = catProduct();
     $monthly = catPrice($vps, 1000);
