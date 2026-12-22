@@ -56,3 +56,31 @@ it('is idempotent: a second tick bills nothing new', function () {
     test()->artisan('meteric:run')->assertSuccessful();
     expect(Charge::where('subscription_id', $sub->id)->count())->toBe($after); // guard holds
 });
+
+it('bills one account on demand and leaves the others to the tick', function () {
+    $price = Price::create([
+        'product_id' => Product::create(['type' => 'vps', 'slug' => 'rbc3-'.uniqid(), 'name' => 'VPS', 'pricing_model' => 'fixed'])->id,
+        'currency' => 'EUR', 'amount_minor' => 1000, 'pricing_model' => 'fixed', 'interval' => 'month', 'interval_count' => 1,
+    ]);
+    $mine = BillingAccount::create(['owner_type' => 'user', 'owner_id' => '1', 'currency' => 'EUR']);
+    $other = BillingAccount::create(['owner_type' => 'user', 'owner_id' => '2', 'currency' => 'EUR']);
+    foreach ([$mine, $other] as $acc) {
+        Meteric::subscribe()->account($acc)->at(CarbonImmutable::parse('2026-06-01Z'))->add($price, 1)->create();
+        Meteric::invoiceAllPending($acc);
+    }
+
+    test()->travelTo(CarbonImmutable::parse('2026-07-02T00:00:00Z'));
+    $result = Meteric::runBilling($mine);
+
+    expect($result->renewed)->toBe(1)
+        ->and($result->invoices)->toHaveCount(1)
+        ->and($result->invoices[0]->account_id)->toBe($mine->id)
+        ->and(Invoice::where('account_id', $mine->id)->count())->toBe(2)
+        ->and(Invoice::where('account_id', $other->id)->count())->toBe(1);
+
+    expect(Meteric::runBilling($mine)->invoices)->toBe([]);
+
+    test()->artisan('meteric:run')->assertSuccessful();
+    expect(Invoice::where('account_id', $mine->id)->count())->toBe(2)
+        ->and(Invoice::where('account_id', $other->id)->count())->toBe(2);
+});

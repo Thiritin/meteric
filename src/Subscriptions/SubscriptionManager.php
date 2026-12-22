@@ -43,6 +43,7 @@ use Meteric\Exceptions\TermNotPriced;
 use Meteric\Exceptions\TermNotSwitchable;
 use Meteric\Exceptions\WithinMinimumTerm;
 use Meteric\Models\Addon;
+use Meteric\Models\BillingAccount;
 use Meteric\Models\BillingPeriod;
 use Meteric\Models\Charge;
 use Meteric\Models\Discount;
@@ -170,12 +171,13 @@ final class SubscriptionManager
      * subscriptions to past_due and fires InvoiceOverdue + SubscriptionPastDue.
      * Schedule meteric:mark-overdue to run this. Returns the invoice count.
      */
-    public function markOverdue(?CarbonImmutable $at = null): int
+    public function markOverdue(?CarbonImmutable $at = null, ?BillingAccount $account = null): int
     {
         $at ??= $this->clock->now();
         $count = 0;
 
         Models::query(Invoice::class)
+            ->when($account !== null, fn ($query) => $query->where('account_id', $account->getKey()))
             ->whereIn('state', [InvoiceState::Open->value, InvoiceState::PartiallyPaid->value])
             ->whereNotNull('due_at')
             ->where('due_at', '<', $at)
@@ -1138,12 +1140,13 @@ final class SubscriptionManager
      * subscription at that boundary and fire SubscriptionCanceled. Idempotent
      * (only billable subscriptions are touched). Run via meteric:run.
      */
-    public function processDueCancellations(?CarbonImmutable $at = null): int
+    public function processDueCancellations(?CarbonImmutable $at = null, ?BillingAccount $account = null): int
     {
         $at ??= $this->clock->now();
         $count = 0;
 
         Models::query(Subscription::class)
+            ->when($account !== null, fn ($query) => $query->where('account_id', $account->getKey()))
             ->whereNotNull('cancel_at')
             ->where('cancel_at', '<=', $at)
             ->whereIn('state', [SubscriptionState::Active->value, SubscriptionState::Trialing->value, SubscriptionState::PastDue->value])

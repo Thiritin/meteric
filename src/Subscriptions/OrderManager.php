@@ -29,6 +29,7 @@ use Meteric\Exceptions\LineNotMaterializable;
 use Meteric\Invoicing\InvoiceManager;
 use Meteric\Meteric;
 use Meteric\Models\Addon;
+use Meteric\Models\BillingAccount;
 use Meteric\Models\Charge;
 use Meteric\Models\Discount;
 use Meteric\Models\Invoice;
@@ -166,12 +167,13 @@ final class OrderManager
     }
 
     /** Expire every pending order past its expiry. Returns the count. Idempotent. */
-    public function expireDue(?CarbonImmutable $at = null): int
+    public function expireDue(?CarbonImmutable $at = null, ?BillingAccount $account = null): int
     {
         $at ??= $this->clock->now();
         $count = 0;
 
         Models::query(Order::class)
+            ->when($account !== null, fn ($query) => $query->where('account_id', $account->getKey()))
             ->where('state', OrderState::Pending->value)
             ->whereNotNull('expires_at')
             ->where('expires_at', '<=', $at)

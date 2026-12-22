@@ -291,6 +291,18 @@ it on a short interval:
 Schedule::command('meteric:run')->everyFiveMinutes();
 ```
 
+To bill one customer now, without waiting for the schedule, run the same tick for
+their account. Every step is limited to it, and the result carries every invoice
+the run wrote, so an empty list means nothing was due. A tick after it bills
+nothing twice.
+
+```php
+$result = Meteric::runBilling($account);
+
+$result->invoices;   // list<Invoice>, collective ones included
+$result->renewed;    // renewal charges written
+```
+
 It only acts when a cycle has actually closed, so a frequent schedule keeps
 billing prompt without doing redundant work. Mixed old and new rates inside a
 cycle bill correctly on their own: each usage record carries the dimension it was

@@ -51,6 +51,8 @@ use Meteric\Pricing\DiscountSpec;
 use Meteric\Pricing\SheetTerm;
 use Meteric\Pricing\TermSheet;
 use Meteric\Quoting\QuoteBuilder;
+use Meteric\Subscriptions\BillingRun;
+use Meteric\Subscriptions\BillingRunResult;
 use Meteric\Subscriptions\ItemManager;
 use Meteric\Subscriptions\OrderBuilder;
 use Meteric\Subscriptions\OrderManager;
@@ -626,9 +628,9 @@ final class Meteric
     }
 
     /** Enact scheduled cancellations whose boundary has passed. Run via meteric:run. */
-    public function processDueCancellations(?CarbonImmutable $at = null): int
+    public function processDueCancellations(?CarbonImmutable $at = null, ?BillingAccount $account = null): int
     {
-        return app(SubscriptionManager::class)->processDueCancellations($at);
+        return app(SubscriptionManager::class)->processDueCancellations($at, $account);
     }
 
     /** Suspend billing (state → paused). renew() accrues nothing while paused. */
@@ -650,9 +652,19 @@ final class Meteric
     }
 
     /** Mark overdue invoices past_due and fire InvoiceOverdue. Returns count. */
-    public function markOverdue(?CarbonImmutable $at = null): int
+    public function markOverdue(?CarbonImmutable $at = null, ?BillingAccount $account = null): int
     {
-        return app(SubscriptionManager::class)->markOverdue($at);
+        return app(SubscriptionManager::class)->markOverdue($at, $account);
+    }
+
+    /**
+     * The billing tick `meteric:run` runs, limited to one account when given:
+     * usage rollup, renewal, invoicing, collective invoicing, due cancellations,
+     * overdue flags and order expiry.
+     */
+    public function runBilling(?BillingAccount $account = null, ?CarbonImmutable $at = null): BillingRunResult
+    {
+        return app(BillingRun::class)->run($account, $at);
     }
 
     /** Book an addon on an item (prorated). Group members are swapped, refunded or forfeited under $downgrade. */
