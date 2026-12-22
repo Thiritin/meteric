@@ -102,7 +102,7 @@ class Product extends MetericModel
             throw new \InvalidArgumentException("Price {$term->id} does not belong to product {$this->slug}.");
         }
 
-        return $this->addons()->where('active', true)->with('addon')->get()
+        return $this->addons()->where('active', true)->with('addon.prices')->get()
             ->map(fn (ProductAddon $a): ?array => $a->toDisplay($term, $qty))
             ->filter()
             ->values()

@@ -330,7 +330,8 @@ for one term as JSON-ready rows: `product_id`, `slug`, `label`, `group_key`,
 `required`, `min`, `max`, `metadata`, plus the price fields of `Price::toDisplay()`
 (`price_id`, `amount_minor`, `amount`, `interval`, `setup_fee_minor`, …). Relative
 addons are priced against the term's base amount. Addons without a price on the
-term are left out.
+term are left out. The addons, their products and their prices are read in three
+queries, however many addons the product carries.
 
 ```php
 $term = $vps->priceFor('EUR', PricePurpose::Recurring, Interval::Year);

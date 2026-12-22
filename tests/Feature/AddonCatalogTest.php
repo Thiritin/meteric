@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Meteric\Enums\FirstPeriodPolicy;
 use Meteric\Enums\OptionType;
 use Meteric\Facades\Meteric;
@@ -190,4 +191,22 @@ it('selects a catalog option value on the order line and checks its bounds', fun
 
     expect(fn () => Meteric::createOrder()->account($acc)->add($monthly)->chooseOption($value, 9))
         ->toThrow(InvalidArgumentException::class, 'above the maximum');
+});
+
+it('reads the addons and their prices in three queries however many there are', function () {
+    $vps = catProduct();
+    $monthly = catPrice($vps, 1000);
+
+    foreach (range(1, 5) as $i) {
+        $addon = catProduct('addon'.$i);
+        catPrice($addon, 100 * $i);
+        ProductAddon::create(['product_id' => $vps->id, 'addon_product_id' => $addon->id, 'sort' => $i]);
+    }
+
+    DB::enableQueryLog();
+    $catalog = $vps->addonCatalog($monthly);
+
+    expect($catalog)->toHaveCount(5)
+        ->and(array_column($catalog, 'amount_minor'))->toBe([100, 200, 300, 400, 500])
+        ->and(DB::getQueryLog())->toHaveCount(3);
 });
