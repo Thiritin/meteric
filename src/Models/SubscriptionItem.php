@@ -126,13 +126,13 @@ class SubscriptionItem extends MetericModel
     /** @return HasMany<Addon, $this> */
     public function addons(): HasMany
     {
-        return $this->hasMany(Models::for(Addon::class), 'item_id');
+        return $this->hasMany(Models::for(Addon::class), 'item_id')->chaperone('item');
     }
 
     /** @return HasMany<ItemOption, $this> */
     public function options(): HasMany
     {
-        return $this->hasMany(Models::for(ItemOption::class), 'item_id');
+        return $this->hasMany(Models::for(ItemOption::class), 'item_id')->chaperone('item');
     }
 
     /** @return HasMany<Discount, $this> */
