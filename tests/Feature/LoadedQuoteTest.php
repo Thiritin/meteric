@@ -75,3 +75,22 @@ it('previews window lines from loaded addons and discounts when asked to', funct
         ->and(array_sum($lines))->toBe(2800)
         ->and($reads)->toBeEmpty();
 });
+
+it('reads the prices of an item\'s addons and options in one query each', function () {
+    $at = CarbonImmutable::parse('2026-06-01T00:00:00Z');
+    test()->travelTo($at);
+    $acc = BillingAccount::create(['owner_type' => 'user', 'owner_id' => '1', 'currency' => 'EUR']);
+    $item = Meteric::subscribe()->account($acc)->at($at)->add(loadedQuotePrice(3000, 'vps'), 1)->create()->items->first();
+    foreach ([500, 700, 900] as $minor) {
+        Meteric::addAddon($item, loadedQuotePrice($minor, 'addon'), qty: 1, at: $at);
+        Meteric::setOption($item, "extra-{$minor}", '1', 'quantity', loadedQuotePrice($minor, 'addon'), at: $at);
+    }
+
+    $bare = SubscriptionItem::with('price')->find($item->id);
+    DB::enableQueryLog();
+    $gross = app(ChargeAccruer::class)->gross($bare, $bare->price);
+    $priceReads = collect(DB::getQueryLog())->pluck('query')->filter(fn (string $sql) => str_contains($sql, 'from "meteric_prices"'));
+
+    expect($gross->getMinorAmount()->toInt())->toBe(3000 + 2 * (500 + 700 + 900))
+        ->and($priceReads)->toHaveCount(2);
+});
