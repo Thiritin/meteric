@@ -319,6 +319,9 @@ as 0.40.
 Meteric::overridePrice($item, 600, usagePercent: '80');
 ```
 
+An override keeps the `metadata` of the price it replaces, so what your app records there about
+how a price sells still reads the same on the item. A usage percent is not carried over.
+
 ### Booking at an override
 
 `Price::override($amountMinor, $unitRate, $usagePercent)` returns the same copy unsaved.

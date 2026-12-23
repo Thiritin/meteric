@@ -9,6 +9,7 @@ use Brick\Money\Money;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Support\Arr;
 use Meteric\Casts\MoneyCast;
 use Meteric\Contracts\CatalogDefaults;
 use Meteric\Enums\BillingMode;
@@ -116,6 +117,9 @@ class Price extends MetericModel
      * taken (an order line, an addon, an option, a plan change) and the row it
      * lands on bills it; a quote prices it and persists nothing.
      *
+     * The copy keeps the price's metadata, which is the app's own record of how
+     * the price sells.
+     *
      * A usage percent bills the item's rated usage at that share of what its
      * meter dimensions charge ("80" for 80 %).
      */
@@ -138,6 +142,7 @@ class Price extends MetericModel
             ...($unitRate !== null ? ['unit_rate' => $unitRate] : []),
             'scope' => PriceScope::Override->value,
             'metadata' => [
+                ...Arr::except($this->metadata ?? [], 'usage_percent'),
                 'overrides_price_id' => $this->catalogId(),
                 ...($usagePercent !== null ? ['usage_percent' => $usagePercent] : []),
             ],

@@ -66,6 +66,17 @@ function obOptionValue(Price $base, int $minor): ProductOptionValue
     return ProductOptionValue::create(['option_id' => $option->id, 'value' => 'ipv4', 'price_id' => obPrice($minor, $base->product_id, 'option')->id]);
 }
 
+it('keeps the metadata of the price an override replaces', function () {
+    $price = obPrice(1000);
+    $price->update(['metadata' => ['mode' => 'contract']]);
+
+    $override = $price->asOverride(1300, usagePercent: '80')->fresh();
+    $again = $override->asOverride(1500)->fresh();
+
+    expect($override->metadata)->toEqual(['mode' => 'contract', 'overrides_price_id' => $price->id, 'usage_percent' => '80'])
+        ->and($again->metadata)->toEqual(['mode' => 'contract', 'overrides_price_id' => $price->id]);
+});
+
 it('books an addon at an override price and renews it there', function () {
     $item = obItem(obPrice(1000));
     $ram = obPrice(400, null, 'addon');
