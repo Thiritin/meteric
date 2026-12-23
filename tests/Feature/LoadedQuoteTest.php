@@ -93,4 +93,15 @@ it('reads the prices of an item\'s addons and options in one query each', functi
 
     expect($gross->getMinorAmount()->toInt())->toBe(3000 + 2 * (500 + 700 + 900))
         ->and($priceReads)->toHaveCount(2);
+
+    $override = loadedQuotePrice(100, 'addon');
+    $item->addons()->update(['price_override_id' => $override->id]);
+    $item->options()->update(['price_override_id' => $override->id]);
+    $bare = SubscriptionItem::with('price')->find($item->id);
+    DB::flushQueryLog();
+    $gross = app(ChargeAccruer::class)->gross($bare, $bare->price);
+    $priceReads = collect(DB::getQueryLog())->pluck('query')->filter(fn (string $sql) => str_contains($sql, 'from "meteric_prices"'));
+
+    expect($gross->getMinorAmount()->toInt())->toBe(3000 + 6 * 100)
+        ->and($priceReads)->toHaveCount(4);
 });
