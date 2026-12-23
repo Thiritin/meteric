@@ -184,7 +184,8 @@ class Product extends MetericModel
             })
             ->unique('term')
             ->sortBy('order')
-            ->pluck('price')
+            ->values()
+            ->map(fn (array $row): Price => $row['price'])
             ->all());
     }
 

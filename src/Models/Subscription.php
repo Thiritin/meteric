@@ -9,6 +9,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\MorphTo;
+use Illuminate\Support\Carbon;
 use Meteric\Casts\PeriodCast;
 use Meteric\Enums\AnchorMode;
 use Meteric\Enums\FirstPeriodPolicy;
@@ -32,6 +33,7 @@ use Meteric\Support\Period;
  * @property ?CarbonImmutable $canceled_at
  * @property int $version
  * @property ?array $metadata
+ * @property ?Carbon $created_at
  */
 class Subscription extends MetericModel
 {
