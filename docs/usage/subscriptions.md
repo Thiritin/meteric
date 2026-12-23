@@ -282,6 +282,30 @@ while [`switchTerm()`](/usage/plan-changes#term-changes) settles the running
 period and opens a new one on the new price's term. A postpaid item switched
 mid-period is billed now for the part that ran, and the new term at its end.
 
+## Bill a voided period from another date
+
+A subscription can start without an invoice: the charges of its first period are
+voided, and the period after it bills as usual. `billFrom()` decides later that
+billing starts on a given date, which may lie before the period even started.
+
+```php
+// Started on 23 December, its first period voided. Billed from 1 December:
+$item = Meteric::billFrom($item, CarbonImmutable::parse('2026-12-01'));
+
+Meteric::runBilling($account); // one invoice, 1 December to 1 January
+```
+
+The item runs an unbilled period that ends on the date, so it is due and the next
+renewal bills one full period from there. More than one term back, the renewal
+catches up and bills every period since. Nothing before the date is billed, for
+an in-arrears item either. `Meteric::previewBillFrom()` returns the period that
+will be billed and writes nothing.
+
+Both throw `Meteric\Exceptions\PeriodNotRebasable` when the item is not active or
+not recurring, and when a charge covering the date or a later one still stands,
+pending or invoiced. An item billed at the start of its period that has no charge
+there at all is refused too, since an imported item was billed elsewhere.
+
 ## Cancel
 
 ```php

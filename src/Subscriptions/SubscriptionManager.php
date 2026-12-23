@@ -1284,6 +1284,58 @@ final class SubscriptionManager
     }
 
     /**
+     * Bill an item from $from, on or before the start of its running period
+     * too, where that period's charges were voided and nothing replaced them.
+     * The item then runs an unbilled period that ends on $from, so the next
+     * renewal opens and bills the period starting there.
+     *
+     * @throws PeriodNotRebasable
+     */
+    public function billFrom(SubscriptionItem $item, CarbonImmutable $from): SubscriptionItem
+    {
+        $this->previewBillFrom($item, $from);
+
+        return DB::transaction(function () use ($item, $from): SubscriptionItem {
+            $this->accruer->release($item, $from);
+
+            $start = $item->current_period->start;
+            $item->forceFill(['current_period' => new Period(
+                $start < $from ? $start : $item->price->recurrence()->previousStart($from),
+                $from,
+            )])->save();
+            $this->accruer->writeOff($item);
+
+            $sub = $item->subscription;
+            $sub->forceFill(['current_period' => $this->earliestPeriod($sub)])->save();
+
+            return $item->refresh();
+        });
+    }
+
+    /**
+     * The period billFrom() leaves for the next renewal to bill. Same guards.
+     *
+     * @throws PeriodNotRebasable
+     */
+    public function previewBillFrom(SubscriptionItem $item, CarbonImmutable $from): Period
+    {
+        if ($item->state !== ItemState::Active) {
+            throw new PeriodNotRebasable("Item {$item->id} is {$item->state->value}; only an active item can be rebased.");
+        }
+        if ($item->current_period === null) {
+            throw new PeriodNotRebasable("Item {$item->id} has no current period.");
+        }
+        if (! $item->price->isRecurring()) {
+            throw new PeriodNotRebasable("Item {$item->id} is not recurring.");
+        }
+        if (! $this->accruer->writtenOff($item, $from)) {
+            throw new PeriodNotRebasable("The period from {$from->toDateString()} is already billed.");
+        }
+
+        return $item->price->recurrence()->period($from);
+    }
+
+    /**
      * Switch an item onto another term mid-period: settle the running period
      * and open a new one from $at on the new price's term.
      *

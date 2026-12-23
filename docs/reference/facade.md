@@ -115,6 +115,19 @@ What `rebasePeriod()` would write, without writing it: the target period, the
 line kind (`Prorated` for an extension, otherwise null) and the absolute amount,
 for a shortening the value of the span given up. Same guards.
 
+#### `billFrom(SubscriptionItem $item, CarbonImmutable $from): SubscriptionItem`
+
+Bill an item from `$from`, which may lie before the start of its running period.
+The next renewal opens and bills the period starting there. Throws
+`PeriodNotRebasable` for an inactive or one-off item, or when a charge covering
+`$from` or later still stands. See
+[Bill a voided period from another date](/usage/subscriptions#bill-a-voided-period-from-another-date).
+
+#### `previewBillFrom(SubscriptionItem $item, CarbonImmutable $from): Period`
+
+The period `billFrom()` leaves for the next renewal to bill, without writing
+anything. Same guards.
+
 #### `cancel(Subscription $sub, string|CarbonImmutable $at = 'period_end', ?CarbonImmutable $when = null, array $meta = []): Subscription`
 
 Cancel at `'period_end'` (default), `'now'`, or a future term boundary. No

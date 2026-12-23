@@ -163,6 +163,58 @@ final class ChargeAccruer
     }
 
     /**
+     * Whether nothing billed from $from on stands: what was billed there was
+     * voided, or the item is one that has billed nothing by then, free or in
+     * arrears. An item billed at its start with no charge at all does not
+     * count, since its period may have been billed before it was imported.
+     */
+    public function writtenOff(SubscriptionItem $item, CarbonImmutable $from): bool
+    {
+        $states = Models::query(Charge::class)
+            ->where('line_group', $item->id)
+            ->whereRaw('upper(covers) > ?', [$from])
+            ->pluck('state');
+
+        if ($states->isNotEmpty()) {
+            return $states->every(fn (ChargeState $state): bool => $state === ChargeState::Void);
+        }
+
+        return $item->periodAmount()->isZero() || ($this->inArrears($item) && ! Models::query(BillingPeriod::class)
+            ->where('item_id', $item->id)
+            ->whereNull('dimension_id')
+            ->whereRaw('upper(covers) > ?', [$from])
+            ->exists());
+    }
+
+    /** Open every window from $from on to be billed again. Only for windows writtenOff() answers for. */
+    public function release(SubscriptionItem $item, CarbonImmutable $from): void
+    {
+        $windows = fn () => Models::query(BillingPeriod::class)->where('item_id', $item->id)->whereNull('dimension_id');
+
+        $windows()->whereRaw('lower(covers) >= ?', [$from])->delete();
+        $windows()->whereRaw('upper(covers) > ?', [$from])->get()
+            ->each(fn (BillingPeriod $row) => $row->forceFill(['covers' => new Period($row->covers->start, $from)])->save());
+
+        // The same window accrues under the same key, which a voided charge still holds.
+        Models::query(Charge::class)
+            ->where('line_group', $item->id)
+            ->where('state', ChargeState::Void->value)
+            ->whereRaw('upper(covers) > ?', [$from])
+            ->get()
+            ->each(fn (Charge $charge) => $charge->update(['idempotency_key' => 'void_'.$charge->id]));
+    }
+
+    /** Reserve what is left of the running period without charging it, so an in-arrears item does not bill it either. */
+    public function writeOff(SubscriptionItem $item): void
+    {
+        $from = $this->billedThrough($item, $item->current_period);
+
+        if ($from < $item->current_period->end) {
+            $this->reserve($item, new Period($from, $item->current_period->end));
+        }
+    }
+
+    /**
      * The net lines settle() would write for $period up to $until, without
      * writing them. $spent carries the discount terms across the windows of
      * one preview: see windowLines().

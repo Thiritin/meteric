@@ -502,6 +502,18 @@ final class Meteric
         return app(SubscriptionManager::class)->previewRebase($item, $newEnd, $at);
     }
 
+    /** Bill an item from $from, before its running period too, where that period's charges were voided. The next renewal bills it. */
+    public function billFrom(SubscriptionItem $item, CarbonImmutable $from): SubscriptionItem
+    {
+        return app(SubscriptionManager::class)->billFrom($item, $from);
+    }
+
+    /** The period billFrom() leaves for the next renewal to bill, writing nothing. Same guards. */
+    public function previewBillFrom(SubscriptionItem $item, CarbonImmutable $from): Period
+    {
+        return app(SubscriptionManager::class)->previewBillFrom($item, $from);
+    }
+
     /**
      * Settle the running period and open a new one from $at on the new price's term. Refund returns the unused value by credit note, Discard forfeits it.
      * $discounts End cancels the item's discounts at the switch; Keep (the default) carries their remaining terms onto the new term.
