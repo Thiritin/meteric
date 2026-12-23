@@ -904,7 +904,7 @@ final class ChargeAccruer
     {
         $priced = [];
 
-        foreach ($item->options->loadMissing('price') as $option) {
+        foreach ($item->options->loadMissing(['price', 'priceOverride']) as $option) {
             if ($option->price_id === null) {
                 continue;
             }
@@ -927,8 +927,8 @@ final class ChargeAccruer
     {
         $priced = [];
         $addons = $loaded && $item->relationLoaded('addons')
-            ? $item->addons->filter(fn (Addon $addon): bool => $addon->state === ItemState::Active)->loadMissing('price')
-            : $item->addons()->where('state', ItemState::Active->value)->with('price')->get();
+            ? $item->addons->filter(fn (Addon $addon): bool => $addon->state === ItemState::Active)->loadMissing(['price', 'priceOverride'])
+            : $item->addons()->where('state', ItemState::Active->value)->with(['price', 'priceOverride'])->get();
 
         foreach ($addons as $addon) {
             $relative = $addon->price->isRelative();
