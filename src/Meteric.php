@@ -691,7 +691,7 @@ final class Meteric
         return app(ItemManager::class)->addAddon($item, $price, $group, $qty, $at, $downgrade);
     }
 
-    /** Book an addon that bills $periods whole periods from the next renewal and then ends. */
+    /** Book an addon that bills $periods whole periods, the first with the item's next billing, and then ends. */
     public function addAddonForPeriods(SubscriptionItem $item, Price $price, int $periods, ?string $group = null, float $qty = 1, ?CarbonImmutable $at = null): Addon
     {
         return app(ItemManager::class)->addAddonForPeriods($item, $price, $periods, $group, $qty, $at);

@@ -258,7 +258,7 @@ final class ChargeAccruer
 
         $base = $share === null ? $full : $share($full);
         $lines = $base->isZero() ? [] : [$base];
-        foreach ($this->extraAmounts($item, $term, $full, $share, $loaded) as ['amount' => $amount]) {
+        foreach ($this->extraAmounts($item, $term, $full, $share, $window->end->equalTo($period->end), $loaded) as ['amount' => $amount]) {
             $lines[] = $amount;
         }
 
@@ -363,7 +363,7 @@ final class ChargeAccruer
         // Configurable options and addons recur with the item: bill each
         // for the same period. Gated by the base reservation, so a re-run
         // of an already-billed period skips these too.
-        $period = array_merge($period, $this->billExtras($item, $pp->period, $reason, $share));
+        $period = array_merge($period, $this->billExtras($item, $pp->period, $reason, $share, $pp->period->end->equalTo(($context ?? $pp->period)->end)));
 
         // A discount comes off what the period actually billed, so it
         // is raised last and reads the figures above it.
@@ -506,12 +506,12 @@ final class ChargeAccruer
      *
      * @return list<Charge>
      */
-    private function billExtras(SubscriptionItem $item, Period $period, ChargeReason $reason, ?\Closure $share = null): array
+    private function billExtras(SubscriptionItem $item, Period $period, ChargeReason $reason, ?\Closure $share, bool $completes): array
     {
         $created = [];
         $this->endCompletedAddons($item);
 
-        foreach ($this->extraAmounts($item, $item->price, $item->periodAmount(), $share) as $extra) {
+        foreach ($this->extraAmounts($item, $item->price, $item->periodAmount(), $share, $completes) as $extra) {
             $amount = $extra['amount'];
             if (isset($extra['option'])) {
                 $option = $extra['option'];
@@ -579,12 +579,13 @@ final class ChargeAccruer
 
     /**
      * The item's options, then its addons, for one period of $term on a base of
-     * $base, each scaled to the window by $share (whole when null). Extras that
+     * $base, each scaled to the window by $share (whole when null). $completes
+     * says the window ends the period. Extras that
      * come to nothing are left out, as billExtras() writes no line for them.
      *
      * @return list<array{amount:Money,option?:ItemOption,addon?:Addon,relative?:bool}>
      */
-    private function extraAmounts(SubscriptionItem $item, Price $term, Money $base, ?\Closure $share, bool $loaded = false): array
+    private function extraAmounts(SubscriptionItem $item, Price $term, Money $base, ?\Closure $share, bool $completes, bool $loaded = false): array
     {
         $extras = [];
 
@@ -592,8 +593,12 @@ final class ChargeAccruer
             $extras[] = ['option' => $option, 'amount' => $share === null ? $amount : $share($amount)];
         }
         foreach ($this->addonAmounts($item, $base, $term, $loaded) as ['addon' => $addon, 'amount' => $amount, 'relative' => $relative]) {
-            // A fixed number of periods is billed whole or not at all, so they add up to the agreed total.
-            if ($addon->periods !== null && $share !== null) {
+            // One of a number of periods is billed whole, once, by the window that completes the period.
+            if ($addon->periods !== null) {
+                if ($completes) {
+                    $extras[] = ['addon' => $addon, 'relative' => $relative, 'amount' => $amount];
+                }
+
                 continue;
             }
 

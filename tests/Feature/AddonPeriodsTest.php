@@ -61,6 +61,27 @@ it('bills the agreed number of periods and then ends', function () {
         ->and(Charge::where('origin_id', $item->id)->count())->toBe(4);
 });
 
+it('bills a period in arrears whole and once when a change splits it', function () {
+    $acc = BillingAccount::create(['owner_type' => 'user', 'owner_id' => '1', 'currency' => 'EUR']);
+    $item = Meteric::subscribe()->account($acc)
+        ->at(CarbonImmutable::parse('2026-06-01T00:00:00Z'))
+        ->add(periodsPrice(4900, ['billing_mode' => 'in_arrears']), 1)
+        ->create()->items->first();
+    $addon = Meteric::addAddonForPeriods($item, periodsPrice(8000), 2, at: CarbonImmutable::parse('2026-06-11T00:00:00Z'));
+    Meteric::addAddon($item->refresh(), periodsPrice(300), at: CarbonImmutable::parse('2026-06-16T00:00:00Z'));
+
+    expect($addon->billedCharges()->count())->toBe(0);
+
+    periodsRenew($item, '2026-07-01T00:00:00Z');
+
+    expect($addon->billedCharges()->pluck('amount_minor')->all())->toBe([8000]);
+
+    periodsRenew($item, '2026-08-01T00:00:00Z');
+    periodsRenew($item, '2026-09-01T00:00:00Z');
+
+    expect($addon->billedCharges()->pluck('amount_minor')->all())->toBe([8000, 8000]);
+});
+
 it('bills a voided period again', function () {
     $item = periodsItem();
     $addon = Meteric::addAddonForPeriods($item, periodsPrice(8000), 1, at: CarbonImmutable::parse('2026-06-16T00:00:00Z'));

@@ -56,9 +56,10 @@ $addon->periodsLeft();    // 24, null for an addon that recurs with its item
 $addon->billedCharges();  // the charges that billed a period
 ```
 
-The first period is billed with the item's next renewal. Only a whole period bills one, so a
-part-billed window adds none and the charges add up to the agreed total. A voided charge does
-not count and is billed again. The addon stays active through its last billed period and is
+Booking bills nothing. The first period comes with the item's next billing: the next period in
+advance, the running one in arrears. Each is billed whole, never prorated: when a change splits a
+period, the part that completes it carries the addon, and a period closed early carries none, so
+the charges add up to the agreed total. A voided charge does not count and is billed again. The addon stays active through its last billed period and is
 `canceled` by the accrual after it. The price needs the item's currency and term and no setup
 fee; a relative price is refused. `switchTerm()` throws `TermNotPriced` while periods are left.
 

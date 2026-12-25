@@ -105,8 +105,8 @@ final class ItemManager
 
     /**
      * Book an addon that bills $periods whole periods and then ends, such as an
-     * instalment. The first is billed with the next renewal; the running period
-     * is left alone, since a prorated part would not be one of them.
+     * instalment. Nothing is billed now: the first comes with the next period
+     * billed whole or to its end, which in arrears is the running one.
      */
     public function addAddonForPeriods(SubscriptionItem $item, Price $price, int $periods, ?string $group = null, float $qty = 1, ?CarbonImmutable $at = null): Addon
     {
@@ -120,7 +120,7 @@ final class ItemManager
             throw new \InvalidArgumentException("An addon with a number of periods has to be priced on the item's currency and term.");
         }
 
-        $this->catchUp($item, $at ?? $this->clock->now());
+        $this->renewDue($item, $at ?? $this->clock->now());
 
         if ($group !== null && $item->addons()->where('group_key', $group)->where('state', ItemState::Active->value)->exists()) {
             throw new \InvalidArgumentException("The item already has an addon in the group {$group}.");
@@ -374,12 +374,16 @@ final class ItemManager
      */
     private function catchUp(SubscriptionItem $item, CarbonImmutable $at): void
     {
+        $this->renewDue($item, $at);
+        $this->accruer->settle($item, $at, ChargeReason::Change);
+    }
+
+    private function renewDue(SubscriptionItem $item, CarbonImmutable $at): void
+    {
         if ($item->current_period !== null && $item->current_period->end <= $at) {
             app(SubscriptionManager::class)->renew($item->subscription, $at);
             $item->refresh();
         }
-
-        $this->accruer->settle($item, $at, ChargeReason::Change);
     }
 
     /** The rest of `current_period`, which is as far as a Refund reaches. */
