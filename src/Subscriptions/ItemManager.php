@@ -103,6 +103,40 @@ final class ItemManager
         });
     }
 
+    /**
+     * Book an addon that bills $periods whole periods and then ends, such as an
+     * instalment. The first is billed with the next renewal; the running period
+     * is left alone, since a prorated part would not be one of them.
+     */
+    public function addAddonForPeriods(SubscriptionItem $item, Price $price, int $periods, ?string $group = null, float $qty = 1, ?CarbonImmutable $at = null): Addon
+    {
+        if ($periods < 1) {
+            throw new \InvalidArgumentException('An addon has to run for at least one period.');
+        }
+        if (! $price->isRecurring() || $price->isRelative() || $price->hasSetupFee()) {
+            throw new \InvalidArgumentException('An addon with a number of periods needs a recurring price of its own without a setup fee.');
+        }
+        if ($price->currency !== $item->price->currency || $price->interval !== $item->price->interval || $price->interval_count !== $item->price->interval_count) {
+            throw new \InvalidArgumentException("An addon with a number of periods has to be priced on the item's currency and term.");
+        }
+
+        $this->catchUp($item, $at ?? $this->clock->now());
+
+        if ($group !== null && $item->addons()->where('group_key', $group)->where('state', ItemState::Active->value)->exists()) {
+            throw new \InvalidArgumentException("The item already has an addon in the group {$group}.");
+        }
+
+        return Models::query(Addon::class)->create([
+            'item_id' => $item->id,
+            'product_id' => $price->product_id,
+            ...$price->placement(),
+            'group_key' => $group,
+            'quantity' => $qty,
+            'periods' => $periods,
+            'state' => ItemState::Active,
+        ]);
+    }
+
     /** An addon's value for one full period: a share of the base when relative. */
     private function addonFull(SubscriptionItem $item, Price $price, float $qty): Money
     {

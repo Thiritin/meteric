@@ -44,6 +44,24 @@ Meteric::addAddon($item, $backupGold, group: 'backup');
 This is how you model "pick one" upsells where the customer can change their
 choice mid-cycle and the math stays clean.
 
+### An addon that ends by itself
+
+`addAddonForPeriods()` books an addon that bills a fixed number of periods, such as the
+instalments on a machine the customer buys:
+
+```php
+$addon = Meteric::addAddonForPeriods($item, $instalmentPrice, periods: 24);
+
+$addon->periodsLeft();    // 24, null for an addon that recurs with its item
+$addon->billedCharges();  // the charges that billed a period
+```
+
+The first period is billed with the item's next renewal. Only a whole period bills one, so a
+part-billed window adds none and the charges add up to the agreed total. A voided charge does
+not count and is billed again. The addon stays active through its last billed period and is
+`canceled` by the accrual after it. The price needs the item's currency and term and no setup
+fee; a relative price is refused. `switchTerm()` throws `TermNotPriced` while periods are left.
+
 ### Changing an addon's quantity
 
 `setAddonQuantity()` changes how much of a booked addon the item carries, a

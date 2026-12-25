@@ -4,8 +4,11 @@ declare(strict_types=1);
 
 namespace Meteric\Models;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Meteric\Enums\ChargeState;
 use Meteric\Enums\ItemState;
+use Meteric\Enums\LineKind;
 use Meteric\Models\Concerns\BillsPriceOverride;
 use Meteric\Support\Models;
 
@@ -17,6 +20,7 @@ use Meteric\Support\Models;
  * @property float $quantity
  * @property ItemState $state
  * @property ?string $group_key
+ * @property ?int $periods periods billed before the addon ends, null to recur with the item
  * @property array $metadata
  */
 class Addon extends MetericModel
@@ -31,6 +35,7 @@ class Addon extends MetericModel
     {
         return [
             'quantity' => 'float',
+            'periods' => 'integer',
             'state' => ItemState::class,
             'metadata' => 'array',
         ];
@@ -52,5 +57,25 @@ class Addon extends MetericModel
     public function price(): BelongsTo
     {
         return $this->belongsTo(Models::for(Price::class), 'price_id');
+    }
+
+    /**
+     * The charges that billed this addon a period. A voided one is billed again.
+     *
+     * @return Builder<Charge>
+     */
+    public function billedCharges(): Builder
+    {
+        return Models::query(Charge::class)
+            ->where('origin_type', 'addon')
+            ->where('origin_id', $this->id)
+            ->where('kind', LineKind::Addon->value)
+            ->where('state', '<>', ChargeState::Void->value);
+    }
+
+    /** Periods still to bill, null for an addon that recurs with its item. */
+    public function periodsLeft(): ?int
+    {
+        return $this->periods === null ? null : max(0, $this->periods - $this->billedCharges()->count());
     }
 }

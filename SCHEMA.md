@@ -256,6 +256,7 @@ CREATE TABLE meteric_addons (
   price_override_id uuid REFERENCES meteric_prices(id) ON DELETE RESTRICT, -- bills instead of price_id
   group_key text,                               -- e.g. 'ram'; one active per group
   quantity  numeric(20,6) NOT NULL DEFAULT 1,
+  periods   integer,                            -- periods billed before it ends; null recurs with the item
   state     meteric_item_state NOT NULL DEFAULT 'active',
   metadata  jsonb NOT NULL DEFAULT '{}',
   created_at timestamptz NOT NULL DEFAULT now(),

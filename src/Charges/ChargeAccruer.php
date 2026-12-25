@@ -509,6 +509,7 @@ final class ChargeAccruer
     private function billExtras(SubscriptionItem $item, Period $period, ChargeReason $reason, ?\Closure $share = null): array
     {
         $created = [];
+        $this->endCompletedAddons($item);
 
         foreach ($this->extraAmounts($item, $item->price, $item->periodAmount(), $share) as $extra) {
             $amount = $extra['amount'];
@@ -565,6 +566,17 @@ final class ChargeAccruer
         return $created;
     }
 
+    /** An addon sold for a number of periods stays booked through its last one and ends with the next accrual. */
+    private function endCompletedAddons(SubscriptionItem $item): void
+    {
+        $item->addons()
+            ->where('state', ItemState::Active->value)
+            ->whereNotNull('periods')
+            ->get()
+            ->filter(fn (Addon $addon): bool => $addon->periodsLeft() === 0)
+            ->each(fn (Addon $addon) => $addon->forceFill(['state' => ItemState::Canceled])->save());
+    }
+
     /**
      * The item's options, then its addons, for one period of $term on a base of
      * $base, each scaled to the window by $share (whole when null). Extras that
@@ -580,6 +592,11 @@ final class ChargeAccruer
             $extras[] = ['option' => $option, 'amount' => $share === null ? $amount : $share($amount)];
         }
         foreach ($this->addonAmounts($item, $base, $term, $loaded) as ['addon' => $addon, 'amount' => $amount, 'relative' => $relative]) {
+            // A fixed number of periods is billed whole or not at all, so they add up to the agreed total.
+            if ($addon->periods !== null && $share !== null) {
+                continue;
+            }
+
             $extras[] = ['addon' => $addon, 'relative' => $relative, 'amount' => $share === null ? $amount : $share($amount)];
         }
 
@@ -930,6 +947,10 @@ final class ChargeAccruer
             : $item->addons()->where('state', ItemState::Active->value)->with(['price', 'priceOverride'])->get();
 
         foreach ($addons as $addon) {
+            if ($addon->periodsLeft() === 0) {
+                continue;
+            }
+
             $relative = $addon->price->isRelative();
 
             $priced[] = [

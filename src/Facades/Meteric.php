@@ -75,6 +75,7 @@ use Meteric\Models\Payment;
  * @method static int markOverdue(?\Carbon\CarbonImmutable $at = null, ?BillingAccount $account = null)
  * @method static \Meteric\Subscriptions\BillingRunResult runBilling(?BillingAccount $account = null, ?\Carbon\CarbonImmutable $at = null)
  * @method static \Meteric\Models\Addon addAddon(\Meteric\Models\SubscriptionItem $item, \Meteric\Models\Price $price, ?string $group = null, float $qty = 1.0, ?\Carbon\CarbonImmutable $at = null, ?\Meteric\Enums\DowngradePolicy $downgrade = null)
+ * @method static \Meteric\Models\Addon addAddonForPeriods(\Meteric\Models\SubscriptionItem $item, \Meteric\Models\Price $price, int $periods, ?string $group = null, float $qty = 1.0, ?\Carbon\CarbonImmutable $at = null)
  * @method static void removeAddon(\Meteric\Models\Addon $addon, ?\Carbon\CarbonImmutable $at = null, ?\Meteric\Enums\DowngradePolicy $downgrade = null)
  * @method static \Meteric\Models\Addon setAddonQuantity(\Meteric\Models\Addon $addon, float $qty, ?\Carbon\CarbonImmutable $at = null, ?\Meteric\Enums\DowngradePolicy $downgrade = null)
  * @method static \Meteric\Models\ItemOption setOption(\Meteric\Models\SubscriptionItem $item, string $key, string $value, string $type, ?\Meteric\Models\Price $price = null, float $qty = 1.0, ?\Carbon\CarbonImmutable $at = null, ?float $min = null, ?float $max = null, ?string $label = null, ?\Meteric\Enums\DowngradePolicy $downgrade = null)

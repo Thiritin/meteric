@@ -330,6 +330,12 @@ final class SubscriptionManager
 
         $unpriced = [];
         foreach ($item->addons()->where('state', ItemState::Active->value)->with(['price', 'priceOverride', 'product'])->get() as $addon) {
+            // Its remaining periods were agreed on the current term.
+            if ($addon->periodsLeft() > 0) {
+                $unpriced[] = $addon->product->name;
+
+                continue;
+            }
             $row = Models::query(ProductAddon::class)->where('product_id', $term->product_id)->where('addon_product_id', $addon->product_id)->first();
             if ($row === null || $addon->price->isRelative()) {
                 continue;
