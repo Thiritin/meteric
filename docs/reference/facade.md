@@ -289,7 +289,7 @@ billing run bills it. For a standalone document now, use `createInvoice`.
 Throws `InvalidArgumentException` on a negative amount unless `$kind` is
 `LineKind::Discount`.
 
-#### `invoicePending(BillingAccount $account, ?string $currency = null, bool $force = false): ?Invoice`
+#### `invoicePending(BillingAccount $account, ?string $currency = null, bool $force = false, ?array $subscriptionIds = null): ?Invoice`
 
 Collect an account's pending charges in one currency and issue them via the
 bound driver. Returns the invoice, or `null` when nothing is pending or nothing
@@ -369,7 +369,7 @@ exists; correct a paid or finalized invoice with a credit note instead. Returns 
 `pending` unless it still has a line on another non-void invoice, or is settled
 or soft-deleted.
 
-#### `draftInvoice(BillingAccount $account, ?string $currency = null): Invoice`
+#### `draftInvoice(BillingAccount $account, ?string $currency = null, ?array $subscriptionIds = null): Invoice`
 
 Open an editable draft from the account's pending charges. Builds the lines and
 flips each charge to `invoiced`. No number, due date, or `InvoiceIssued`.

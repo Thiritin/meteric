@@ -228,3 +228,20 @@ it('starts payment terms from the issue date, not the accrual date', function ()
     test()->travelTo(CarbonImmutable::parse('2026-04-16T06:00:00Z'));
     expect(Meteric::markOverdue())->toBe(1);
 });
+
+it('bills only the named subscriptions and leaves the rest of the pool pending', function () {
+    $account = Meteric::setInvoiceSchedule(collective(), InvoiceSchedule::Collective);
+    $product = Product::create(['type' => 'vps', 'slug' => 'vps-'.Str::random(6), 'name' => 'VPS', 'pricing_model' => 'fixed']);
+    $price = Price::create(['product_id' => $product->id, 'currency' => 'EUR', 'amount_minor' => 1000, 'pricing_model' => 'fixed', 'interval' => 'month', 'interval_count' => 1]);
+    $first = Meteric::subscribe()->account($account)->add($price)->create();
+    $second = Meteric::subscribe()->account($account)->add($price)->create();
+    accrue($account, 250, 'Backups');
+
+    $draft = Meteric::draftInvoice($account, subscriptionIds: [$first->id]);
+    expect($draft->lines()->count())->toBe(1);
+
+    $invoice = Meteric::invoicePending($account, force: true, subscriptionIds: [$second->id]);
+
+    expect($invoice->subtotal_minor)->toBe(1000)
+        ->and(Charge::where('account_id', $account->id)->where('title', 'Backups')->sole()->state)->toBe(ChargeState::Pending);
+});

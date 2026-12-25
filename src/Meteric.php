@@ -176,10 +176,12 @@ final class Meteric
      * Bill an account's pending charges (one currency) into an invoice. Null on
      * a collective account, whose charges wait for its collection date; `force`
      * bills it anyway.
+     *
+     * @param  list<string>|null  $subscriptionIds  bill only these subscriptions' charges
      */
-    public function invoicePending(BillingAccount $account, ?string $currency = null, bool $force = false): ?Invoice
+    public function invoicePending(BillingAccount $account, ?string $currency = null, bool $force = false, ?array $subscriptionIds = null): ?Invoice
     {
-        return $this->invoices->invoicePending($account, $currency, $force);
+        return $this->invoices->invoicePending($account, $currency, $force, $subscriptionIds);
     }
 
     /**
@@ -265,10 +267,14 @@ final class Meteric
         return $this->invoices->createInvoice($account, $currency);
     }
 
-    /** Open an editable Draft invoice built from the account's pending charges. */
-    public function draftInvoice(BillingAccount $account, ?string $currency = null): Invoice
+    /**
+     * Open an editable Draft invoice built from the account's pending charges.
+     *
+     * @param  list<string>|null  $subscriptionIds  bill only these subscriptions' charges
+     */
+    public function draftInvoice(BillingAccount $account, ?string $currency = null, ?array $subscriptionIds = null): Invoice
     {
-        return $this->invoices->draftInvoice($account, $currency);
+        return $this->invoices->draftInvoice($account, $currency, $subscriptionIds);
     }
 
     /** Clone an invoice's header + lines into a fresh Draft (re-issue flow). */

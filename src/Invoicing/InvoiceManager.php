@@ -108,9 +108,12 @@ final class InvoiceManager
      * whatever raised the charge. Pass `force` for the caller that *is* that
      * date, and for a deliberate bill-now that overrides the schedule.
      *
+     *
+     * @param  list<string>|null  $subscriptionIds  bill only these subscriptions' charges
+     *
      * @throws Throwable Re-thrown from the driver; charges remain `pending`.
      */
-    public function invoicePending(BillingAccount $account, ?string $currency = null, bool $force = false): ?Invoice
+    public function invoicePending(BillingAccount $account, ?string $currency = null, bool $force = false, ?array $subscriptionIds = null): ?Invoice
     {
         if (! $force && $account->defersInvoicing()) {
             return null;
@@ -122,8 +125,8 @@ final class InvoiceManager
         // rows locked, so two concurrent runs can never bill the same charge
         // onto two invoices. Under READ COMMITTED the FOR UPDATE re-check drops
         // any charge a competing run flipped to invoiced while we waited.
-        return DB::transaction(function () use ($account, $currency): ?Invoice {
-            $charges = $this->pendingCharges([$account->id], $currency);
+        return DB::transaction(function () use ($account, $currency, $subscriptionIds): ?Invoice {
+            $charges = $this->pendingCharges([$account->id], $currency, $subscriptionIds);
 
             return $this->issue($account, $currency, $charges);
         });
@@ -624,15 +627,17 @@ final class InvoiceManager
      * it leaves the pending pool. No document is sent and no due date or
      * InvoiceIssued event is set. An account with nothing pending yields an empty
      * draft with zero totals. Finalize it later with finalizeInvoice.
+     *
+     * @param  list<string>|null  $subscriptionIds  bill only these subscriptions' charges
      */
-    public function draftInvoice(BillingAccount $account, ?string $currency = null): Invoice
+    public function draftInvoice(BillingAccount $account, ?string $currency = null, ?array $subscriptionIds = null): Invoice
     {
         $currency ??= $account->currency;
 
-        return DB::transaction(function () use ($account, $currency): Invoice {
+        return DB::transaction(function () use ($account, $currency, $subscriptionIds): Invoice {
             $invoice = $this->createInvoice($account, $currency);
 
-            $charges = $this->pendingCharges([$account->id], $currency);
+            $charges = $this->pendingCharges([$account->id], $currency, $subscriptionIds);
             $this->lines->rebuild($invoice, $charges);
 
             return $invoice->refresh();
@@ -1288,12 +1293,13 @@ final class InvoiceManager
      * @param  list<string>  $accountIds
      * @return Collection<int,Charge>
      */
-    private function pendingCharges(array $accountIds, string $currency): Collection
+    private function pendingCharges(array $accountIds, string $currency, ?array $subscriptionIds = null): Collection
     {
         return Models::query(Charge::class)
             ->pending()
             ->whereIn('account_id', $accountIds)
             ->where('currency', $currency)
+            ->when($subscriptionIds !== null, fn ($query) => $query->whereIn('subscription_id', $subscriptionIds))
             ->orderBy('created_at')
             ->orderBy('id')
             ->lockForUpdate()

@@ -736,6 +736,10 @@ Meteric::invoicePending($account);               // null while the account defer
 Meteric::invoicePending($account, force: true);  // bills anyway
 ```
 
+`invoicePending` and `draftInvoice` take `subscriptionIds: [...]` to bill the charges of those
+subscriptions and leave the rest of the pool pending. A document for money already taken on an
+account that defers needs it, or it carries the charges that wait for the collection date.
+
 `draftInvoice`, `createInvoice` and `finalizeInvoice` are **not** affected. They
 build a document the caller is composing rather than billing what an account
 owes, so an invoice for money already taken is still issued at the moment it is
