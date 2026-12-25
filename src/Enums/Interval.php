@@ -8,6 +8,7 @@ use Carbon\CarbonImmutable;
 
 enum Interval: string
 {
+    case Hour = 'hour';
     case Day = 'day';
     case Week = 'week';
     case Month = 'month';
@@ -17,6 +18,7 @@ enum Interval: string
     public function add(CarbonImmutable $from, int $count): CarbonImmutable
     {
         return match ($this) {
+            self::Hour => $from->addHours($count),
             self::Day => $from->addDays($count),
             self::Week => $from->addWeeks($count),
             self::Month => $from->addMonthsNoOverflow($count),
@@ -28,6 +30,7 @@ enum Interval: string
     public function subtract(CarbonImmutable $from, int $count): CarbonImmutable
     {
         return match ($this) {
+            self::Hour => $from->subHours($count),
             self::Day => $from->subDays($count),
             self::Week => $from->subWeeks($count),
             self::Month => $from->subMonthsNoOverflow($count),

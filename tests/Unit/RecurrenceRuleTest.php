@@ -18,6 +18,13 @@ it('advances by dynamic intervals', function (Interval $interval, int $count, st
     'every 1 year' => [Interval::Year, 1, '2026-06-01', '2027-06-01'],
 ]);
 
+it('advances and steps back by hours', function () {
+    $start = CarbonImmutable::parse('2026-06-01 22:30:00');
+
+    expect((new RecurrenceRule(Interval::Hour, 4))->nextEnd($start)->toDateTimeString())->toBe('2026-06-02 02:30:00')
+        ->and(Interval::Hour->subtract($start, 4)->toDateTimeString())->toBe('2026-06-01 18:30:00');
+});
+
 it('clamps month overflow (Jan 31 + 1 month)', function () {
     $rule = new RecurrenceRule(Interval::Month, 1);
 

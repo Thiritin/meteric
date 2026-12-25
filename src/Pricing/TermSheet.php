@@ -73,6 +73,7 @@ final class TermSheet
             ) s
             order by s.product_id,
                 timestamp '2000-01-01' + case s.interval
+                    when 'hour' then make_interval(hours => s.interval_count)
                     when 'day' then make_interval(days => s.interval_count)
                     when 'week' then make_interval(weeks => s.interval_count)
                     when 'month' then make_interval(months => s.interval_count)

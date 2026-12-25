@@ -395,7 +395,16 @@ class Price extends MetericModel
             return null;
         }
 
+        // An hour on either side is compared in hours.
+        if ($this->interval === Interval::Hour || $term->interval === Interval::Hour) {
+            $own = self::hours($this->interval, $this->interval_count ?? 1);
+            $terms = self::hours($term->interval, $term->interval_count ?? 1);
+
+            return $own === $terms ? null : [$terms, $own];
+        }
+
         $length = fn (Interval $i, int $n): array => match ($i) {
+            Interval::Hour => ['hour', $n],
             Interval::Day => ['day', $n],
             Interval::Week => ['day', 7 * $n],
             Interval::Month => ['month', $n],
@@ -419,6 +428,18 @@ class Price extends MetericModel
         [$num, $den] = $months($own);
 
         return [$terms * $den, $num];
+    }
+
+    /** A month is 30 days and a year 365. */
+    private static function hours(Interval $interval, int $count): int
+    {
+        return $count * match ($interval) {
+            Interval::Hour => 1,
+            Interval::Day => 24,
+            Interval::Week => 168,
+            Interval::Month => 720,
+            Interval::Year => 8760,
+        };
     }
 
     /**

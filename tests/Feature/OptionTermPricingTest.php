@@ -66,6 +66,17 @@ it('relates months to a term counted in days', function (string $own, int $count
     ['week', 1, 'month', 1, 514],
 ]);
 
+it('relates hours to every other period', function (string $own, int $count, string $interval, int $terms, ?array $ratio) {
+    $price = otPrice(otProduct()->id, 720, $own, $count);
+    $term = otPrice(otProduct()->id, 100, $interval, $terms);
+
+    expect($price->termRatio($term))->toBe($ratio);
+})->with([
+    'a monthly price on 4 hours' => ['month', 1, 'hour', 4, [4, 720]],
+    'an hourly price on a week' => ['hour', 1, 'week', 1, [168, 1]],
+    '24 hours and a day' => ['hour', 24, 'day', 1, null],
+]);
+
 it('bills a monthly option for every month of a yearly renewal', function () {
     $product = otProduct();
     $yearly = otPrice($product->id, 10000, 'year');

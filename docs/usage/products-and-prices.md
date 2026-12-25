@@ -91,6 +91,8 @@ $price = Price::create([
 ]);
 ```
 
+`Interval` is `Hour`, `Day`, `Week`, `Month` or `Year`, repeated `interval_count` times.
+
 `amount` is a `Money` accessor over `amount_minor` + `currency`. Read it back as
 money rather than touching the integer:
 

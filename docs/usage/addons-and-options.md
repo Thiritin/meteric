@@ -235,7 +235,8 @@ period of `$term`; `Price::scaleToTerm($money, $term)` scales any amount, and
 Amounts are left as they are when the periods are equal or either price is not
 recurring. Between days or weeks and months or years, a month counts as 30 days
 and a year as 365: a monthly option on a 90 day term bills three months, on a
-365 day term twelve, and on a 7 day term seven thirtieths. Set a term price to
+365 day term twelve, and on a 7 day term seven thirtieths. Where either period
+is counted in hours both are, with a month as 720 hours and a year as 8760. Set a term price to
 bill another amount there.
 
 ### Tiered and volume pricing
