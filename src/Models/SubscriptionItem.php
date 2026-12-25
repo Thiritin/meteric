@@ -198,7 +198,7 @@ class SubscriptionItem extends MetericModel
         $limit = $this->committed_until->startOfDay();
         $count = 0;
 
-        for ($end = $rule->nextEnd($this->current_period->end); $end->startOfDay()->lessThanOrEqualTo($limit); $end = $rule->nextEnd($end)) {
+        for ($period = $rule->after($this->current_period); $period->end->startOfDay()->lessThanOrEqualTo($limit); $period = $rule->after($period)) {
             $count++;
         }
 

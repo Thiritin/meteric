@@ -156,6 +156,11 @@ use Carbon\CarbonImmutable;
 $charges = Meteric::renew($subscription, CarbonImmutable::now());
 ```
 
+A monthly or yearly cycle opened on the 29th, 30th or 31st ends on the last day
+of a shorter month and returns to its own day after it: 31 January, 28 February,
+31 March. `RecurrenceRule::after($period)` gives the following period; a cycle of
+several months that passes a 30 day month first keeps the 30th.
+
 It returns the charges it created (empty when nothing was due). Passing a later
 instant renews early: `renew($subscription, $periodEnd)` a week before the
 boundary accrues the next cycle now, and the tick at the boundary finds nothing

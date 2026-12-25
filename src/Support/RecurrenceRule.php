@@ -43,6 +43,30 @@ final class RecurrenceRule
         return new Period($start, $this->nextEnd($start));
     }
 
+    /**
+     * The period following $period. A month end clamped by a short month
+     * returns to its own day: 31 January to 28 February is followed by
+     * 28 February to 31 March.
+     */
+    public function after(Period $period): Period
+    {
+        $end = $this->nextEnd($period->end);
+        $monthly = $this->interval === Interval::Month || $this->interval === Interval::Year;
+
+        if ($monthly && $period->end->isLastOfMonth() && $period->start->day > $period->end->day && $this->isWhole($period)) {
+            $end = $end->day(min($period->start->day, $end->daysInMonth));
+        }
+
+        return new Period($period->end, $end);
+    }
+
+    /** Whether $period is one full cycle, counting a month end that a short month clamped at either side. */
+    public function isWhole(Period $period): bool
+    {
+        return $this->isRecurring()
+            && ($this->nextEnd($period->start)->equalTo($period->end) || $this->previousStart($period->end)->equalTo($period->start));
+    }
+
     /** Whether two rules bill on the same cycle, so an amount from one is comparable with an amount from the other. */
     public function equals(self $other): bool
     {

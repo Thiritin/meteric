@@ -119,6 +119,8 @@ can have a parent for consolidated billing.
 ## InvoiceLine
 
 `meteric_invoice_lines`: one line of an invoice, with its own service period.
+A charge for a change inside a paid period keeps the whole period as `covers`; its
+line carries only the part from the change on (`Charge::servicePeriod()`).
 
 - **Columns:** `invoice_id`, `charge_id` (null for manual lines), `parent_id` (self-FK for a sub-line), `kind`, `title`, `group`, `line_group`, `description`, `unit`, `quantity`, `unit_minor`, `unit_rate`, `amount_minor`, `tax_rate`, `tax_minor`, `tax_label` (the resolver's label, such as `VAT 19% (DE)` or `Reverse charge (Art. 196 VAT Directive)`), `currency`, `covers` (Period), `metadata`, `sort`.
 - **Relationships:** `invoice()`, `charge()`, `parent()`, `children()` (sub-lines, ordered by `sort`).

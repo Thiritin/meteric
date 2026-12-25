@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Carbon\CarbonImmutable;
 use Meteric\Enums\Interval;
+use Meteric\Support\Period;
 use Meteric\Support\RecurrenceRule;
 
 it('advances by dynamic intervals', function (Interval $interval, int $count, string $start, string $expected) {
@@ -27,4 +28,31 @@ it('treats null count as one-off', function () {
     $rule = RecurrenceRule::oneOff();
 
     expect($rule->isRecurring())->toBeFalse();
+});
+
+it('returns to its own day after a short month', function (string $start, array $ends, int $count = 1) {
+    $rule = new RecurrenceRule(Interval::Month, $count);
+    $period = $rule->period(CarbonImmutable::parse($start));
+    $walked = [];
+
+    foreach ($ends as $_) {
+        $walked[] = $period->end->toDateTimeString();
+        expect($rule->isWhole($period))->toBeTrue();
+        $period = $rule->after($period);
+    }
+
+    expect($walked)->toBe($ends);
+})->with([
+    'the 31st' => ['2027-01-31 10:00:00', ['2027-02-28 10:00:00', '2027-03-31 10:00:00', '2027-04-30 10:00:00', '2027-05-31 10:00:00']],
+    'the 30th' => ['2027-01-30 10:00:00', ['2027-02-28 10:00:00', '2027-03-30 10:00:00', '2027-04-30 10:00:00', '2027-05-30 10:00:00']],
+    'the 28th stays' => ['2027-01-28 10:00:00', ['2027-02-28 10:00:00', '2027-03-28 10:00:00']],
+    'every six months' => ['2027-08-31 00:00:00', ['2028-02-29 00:00:00', '2028-08-31 00:00:00'], 6],
+]);
+
+it('keeps the day a period was moved to', function () {
+    $rule = new RecurrenceRule(Interval::Month, 1);
+    $moved = new Period(CarbonImmutable::parse('2026-12-31'), CarbonImmutable::parse('2027-02-28'));
+
+    expect($rule->isWhole($moved))->toBeFalse()
+        ->and($rule->after($moved)->end->toDateString())->toBe('2027-03-28');
 });

@@ -62,14 +62,12 @@ it('takes the term from the product and overrides it on the price', function () 
 it('ends a term on a boundary the ladder actually reaches', function () {
     $monthly = minTermPrice(minTermProduct(12));
 
-    // A monthly ladder from the 30th clamps at February and keeps the 28th, so
-    // the twelfth boundary is the 28th. A term that ended on the 30th would sit
-    // two days past it and could only be cancelled to a thirteenth period.
-    expect($monthly->minimumTermEnd(CarbonImmutable::parse('2026-11-30Z'))->toDateString())->toBe('2027-11-28');
+    // The ladder clamps at February and returns to its own day.
+    expect($monthly->minimumTermEnd(CarbonImmutable::parse('2026-11-30Z'))->toDateString())->toBe('2027-11-30');
 
     $quarterly = minTermPrice(minTermProduct(4), interval: 'month', count: 3);
 
-    expect($quarterly->minimumTermEnd(CarbonImmutable::parse('2026-08-31Z'))->toDateString())->toBe('2027-08-28');
+    expect($quarterly->minimumTermEnd(CarbonImmutable::parse('2026-08-31Z'))->toDateString())->toBe('2027-08-30');
 });
 
 it('refuses a negative term on the product config', function () {
@@ -325,4 +323,34 @@ it('has no periods left without a term or a recurring price', function () {
 
     $item->forceFill(['committed_until' => CarbonImmutable::parse('2026-06-15Z')])->save();
     expect($item->fresh()->periodsLeftInTerm())->toBe(0);
+});
+
+it('renews an item signed on the 31st on the last day of every month', function () {
+    $sub = Meteric::subscribe()->account(minTermAccount())->at(CarbonImmutable::parse('2027-01-31Z'))->add(minTermPrice(minTermProduct(12)), 1)->create();
+    $item = $sub->items()->first();
+    $ends = [$item->current_period->end->toDateString()];
+
+    foreach (['2027-02-28', '2027-03-31', '2027-04-30'] as $day) {
+        Meteric::renew($sub->refresh(), CarbonImmutable::parse($day.'Z'));
+        $ends[] = $item->refresh()->current_period->end->toDateString();
+    }
+
+    expect($ends)->toBe(['2027-02-28', '2027-03-31', '2027-04-30', '2027-05-31'])
+        ->and($sub->charges()->where('kind', 'recurring')->pluck('amount_minor')->unique()->count())->toBe(1)
+        ->and($item->committed_until->toDateString())->toBe('2028-01-31')
+        ->and($item->periodsLeftInTerm())->toBe(8);
+});
+
+it('states an upgrade on the invoice from the day it was made', function () {
+    $sub = minTermSub(minTermAccount(), minTermPrice(minTermProduct(12)));
+    $item = $sub->items()->first();
+    Meteric::invoicePending($sub->account);
+    Meteric::changePlan($item, minTermPrice(minTermProduct(12), 5000), at: CarbonImmutable::parse('2026-06-16Z'));
+
+    $charge = $sub->charges()->where('kind', 'prorated')->sole();
+    $line = Meteric::invoicePending($sub->account->refresh())->lines()->where('charge_id', $charge->id)->sole();
+
+    expect($charge->covers->start->toDateString())->toBe('2026-06-01')
+        ->and($line->covers->start->toDateString())->toBe('2026-06-16')
+        ->and($line->covers->end->toDateString())->toBe('2026-07-01');
 });

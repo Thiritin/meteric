@@ -251,7 +251,8 @@ final class SubscriptionManager
                 break;
             }
             $this->applyPendingChange($item, $lapsed ? $at : $item->current_period->end);
-            $next = $item->price->recurrence()->period($lapsed ? $at : $item->current_period->end);
+            $rule = $item->price->recurrence();
+            $next = $lapsed ? $rule->period($at) : $rule->after($item->current_period);
 
             // A cancellation inside the next period bills it only up to the cancel date.
             if ($cancelAt !== null && $cancelAt < $next->end && ! $this->accruer->inArrears($item)) {
@@ -674,7 +675,7 @@ final class SubscriptionManager
 
             if ($item->current_period !== null) {
                 foreach ($this->accruer->changeWindows($item, $delta, $at) as $window) {
-                    $this->prorationCharge($item, $window->amount, 'Upgrade '.($newPrice->product->name ?? 'plan'), $window->covers);
+                    $this->prorationCharge($item, $window->amount, 'Upgrade '.($newPrice->product->name ?? 'plan'), $window->covers, $at);
                 }
             }
 
@@ -1043,7 +1044,7 @@ final class SubscriptionManager
                     $out[] = $boundary;
                 }
             }
-            $period = $rule->period($period->end);
+            $period = $rule->after($period);
         }
 
         return $out;
@@ -1270,10 +1271,11 @@ final class SubscriptionManager
             // A shortened window keeps its guard only up to the new end, or the
             // renewal from there overlaps it and is skipped.
             $this->closeReservations($item, $preview->period->end);
+            $paidUntil = $item->current_period->end;
             $item->forceFill(['current_period' => $preview->period])->save();
 
             if ($prorate && $preview->kind === LineKind::Prorated && $preview->amount->isPositive()) {
-                $this->prorationCharge($item, $preview->amount, 'Extended '.$name, $item->current_period);
+                $this->prorationCharge($item, $preview->amount, 'Extended '.$name, $item->current_period, $paidUntil);
             }
 
             $sub = $item->subscription;
@@ -1298,11 +1300,7 @@ final class SubscriptionManager
         return DB::transaction(function () use ($item, $from): SubscriptionItem {
             $this->accruer->release($item, $from);
 
-            $start = $item->current_period->start;
-            $item->forceFill(['current_period' => new Period(
-                $start < $from ? $start : $item->price->recurrence()->previousStart($from),
-                $from,
-            )])->save();
+            $item->forceFill(['current_period' => $this->periodUpTo($item, $from)])->save();
             $this->accruer->writeOff($item);
 
             $sub = $item->subscription;
@@ -1332,7 +1330,15 @@ final class SubscriptionManager
             throw new PeriodNotRebasable("The period from {$from->toDateString()} is already billed.");
         }
 
-        return $item->price->recurrence()->period($from);
+        return $item->price->recurrence()->after($this->periodUpTo($item, $from));
+    }
+
+    /** The current period as billFrom() leaves it, ending at $from. */
+    private function periodUpTo(SubscriptionItem $item, CarbonImmutable $from): Period
+    {
+        $start = $item->current_period->start;
+
+        return new Period($start < $from ? $start : $item->price->recurrence()->previousStart($from), $from);
     }
 
     /**
@@ -1444,7 +1450,7 @@ final class SubscriptionManager
             if ($this->accruer->inArrears($item)) {
                 $settled = [...$settled, ...$this->accruer->previewSettle($item, $period, $period->end, false, $spent)];
             }
-            $period = $item->price->recurrence()->period($period->end);
+            $period = $item->price->recurrence()->after($period);
             if (! $this->accruer->inArrears($item)) {
                 $settled = [...$settled, ...$this->accruer->windowLines($item, $item->price, $item->periodAmount(), $period, $period, null, $spent)];
             }
@@ -1632,15 +1638,19 @@ final class SubscriptionManager
     {
         $rule = $item->price->recurrence();
         $amount = Money::ofMinor(0, $full->getCurrency());
-        $cursor = $span->start;
 
-        while ($rule->nextEnd($cursor) <= $span->end) {
-            $amount = $amount->plus($full);
-            $cursor = $rule->nextEnd($cursor);
+        if ($rule->isWhole($span)) {
+            return $full;
         }
 
-        if ($cursor < $span->end) {
-            $cycle = $rule->period($cursor);
+        $cycle = $rule->period($span->start);
+
+        while ($cycle->end <= $span->end) {
+            $amount = $amount->plus($full);
+            $cycle = $rule->after($cycle);
+        }
+
+        if ($cycle->start < $span->end) {
             $unused = $this->prorator->for($cycle, $span->end, $full)->amount();
             $amount = $amount->plus($full->minus($unused));
         }
@@ -1651,9 +1661,10 @@ final class SubscriptionManager
     /**
      * Every caller of this is a plan change settling mid-cycle, never a
      * renewal: the charge it writes is for a swap already delivered into
-     * a period already paid, not for a period not yet bought.
+     * a period already paid, not for a period not yet bought. $from is the
+     * instant inside $covers it bills from.
      */
-    private function prorationCharge(SubscriptionItem $item, Money $amount, string $desc, Period $covers): void
+    private function prorationCharge(SubscriptionItem $item, Money $amount, string $desc, Period $covers, CarbonImmutable $from): void
     {
         $charge = Charge::pendingForItem($item, [
             'kind' => LineKind::Prorated,
@@ -1663,6 +1674,7 @@ final class SubscriptionManager
             'unit_minor' => $amount->getMinorAmount()->toInt(),
             'amount_minor' => $amount->getMinorAmount()->toInt(),
             'covers' => $covers,
+            'metadata' => ['from' => $from->toIso8601String()],
             'idempotency_key' => 'prorate_'.Str::uuid()->toString(),
         ], ChargeReason::Change);
 

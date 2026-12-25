@@ -157,7 +157,7 @@ final class LineComposer
             'tax_minor' => $taxResult->amount->getMinorAmount()->toInt(),
             'tax_label' => $taxResult->label,
             'currency' => $currency,
-            'covers' => $charge->covers,
+            'covers' => $charge->servicePeriod(),
             'dimension_id' => $charge->dimension_id,
             'metadata' => $charge->metadata,
             'sort' => $sort,

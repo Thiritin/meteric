@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Meteric\Models;
 
 use Brick\Money\Money;
+use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\SoftDeletes;
@@ -160,6 +161,20 @@ class Charge extends MetericModel
     public function isCredit(): bool
     {
         return $this->amount_minor < 0;
+    }
+
+    /** The part of `covers` this charge pays for: a change inside a paid period bills from `metadata.from` on. */
+    public function servicePeriod(): ?Period
+    {
+        $from = $this->metadata['from'] ?? null;
+
+        if ($this->covers === null || $from === null) {
+            return $this->covers;
+        }
+
+        $from = CarbonImmutable::parse($from);
+
+        return $this->covers->contains($from) ? new Period($from, $this->covers->end) : $this->covers;
     }
 
     /**

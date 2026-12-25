@@ -237,17 +237,14 @@ class Price extends MetericModel
         }
 
         // One period at a time, because that is the ladder renewal walks and a
-        // term end that is not on it cannot be cancelled to. A monthly price
-        // signed on the 30th clamps to the 28th at February and keeps it, so a
-        // single multiplied add lands two days past the twelfth boundary and
-        // holds the customer a thirteenth period.
-        $end = $from;
+        // term end that is not on it cannot be cancelled to.
+        $period = $rule->period($from);
 
-        for ($i = 0; $i < $periods; $i++) {
-            $end = $rule->nextEnd($end);
+        for ($i = 1; $i < $periods; $i++) {
+            $period = $rule->after($period);
         }
 
-        return $end;
+        return $period->end;
     }
 
     public function hasSetupFee(): bool

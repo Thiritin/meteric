@@ -434,13 +434,13 @@ final class CheckoutPricer
         }
 
         $recurrence = $price->recurrence();
-        $end = $ongoing->end;
+        $period = $ongoing;
 
         for ($i = 1; $i < $terms; $i++) {
-            $end = $recurrence->nextEnd($end);
+            $period = $recurrence->after($period);
         }
 
-        return $end;
+        return $period->end;
     }
 
     /**

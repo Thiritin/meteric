@@ -147,7 +147,7 @@ final class ChargeAccruer
 
             $rule = $item->price->recurrence();
             $whole = $window->start->equalTo($period->start) && $window->end->equalTo($period->end)
-                && $rule->period($period->start)->end->equalTo($period->end);
+                && $rule->isWhole($period);
             $share = fn (Money $full): Money => $whole ? $full : $this->valueFrom($rule, $period, $window->start, $full)
                 ->minus($this->valueFrom($rule, $period, $window->end, $full));
 
@@ -252,7 +252,7 @@ final class ChargeAccruer
     {
         $rule = $term->recurrence();
         $whole = $window->start->equalTo($period->start) && $window->end->equalTo($period->end)
-            && $rule->period($period->start)->end->equalTo($period->end);
+            && $rule->isWhole($period);
         $share = $whole ? null : fn (Money $f): Money => $this->valueFrom($rule, $period, $window->start, $f)
             ->minus($this->valueFrom($rule, $period, $window->end, $f));
 
@@ -319,7 +319,7 @@ final class ChargeAccruer
      */
     private function valueFrom(RecurrenceRule $rule, Period $period, CarbonImmutable $at, Money $full): Money
     {
-        if ($rule->period($period->start)->end->equalTo($period->end)) {
+        if ($rule->isWhole($period)) {
             return $this->prorator->for($period, $at, $full)->amount();
         }
 
@@ -677,8 +677,7 @@ final class ChargeAccruer
         if (
             $end == $item->current_period?->end
             || ! $recurrence->isRecurring()
-            || $recurrence->nextEnd($start) == $end
-            || $recurrence->previousStart($end) == $start
+            || $recurrence->isWhole($window)
         ) {
             return $this->prorator->for($window, $at, $full)->amount();
         }
